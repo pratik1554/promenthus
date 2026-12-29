@@ -195,9 +195,9 @@ int main(void) {
             targs[i] = (targ_t){i, &start, &stop, 0};
             hs[i] = CreateThread(NULL, 0, scale_worker, &targs[i], 0, NULL);
         }
-        start = 1;
+        __atomic_store_n(&start, 1, __ATOMIC_RELAXED);
         Sleep(1500);
-        stop = 1;
+        __atomic_store_n(&stop, 1, __ATOMIC_RELAXED);
         WaitForMultipleObjects((DWORD)nt, hs, TRUE, 10000);
         for (int i = 0; i < nt; i++) CloseHandle(hs[i]);
         free(hs);
@@ -207,9 +207,10 @@ int main(void) {
             targs[i] = (targ_t){i, &start, &stop, 0};
             pthread_create(&hs[i], NULL, scale_worker, &targs[i]);
         }
+        __atomic_store_n(&start, 1, __ATOMIC_RELAXED);
         struct timespec ts_sleep = {1, 500000000L};
         nanosleep(&ts_sleep, NULL);
-        stop = 1;
+        __atomic_store_n(&stop, 1, __ATOMIC_RELAXED);
         for (int i = 0; i < nt; i++) pthread_join(hs[i], NULL);
         free(hs);
 #endif

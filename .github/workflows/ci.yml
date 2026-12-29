@@ -35,6 +35,7 @@ jobs:
         run: python3 -m unittest discover -s tests -t . -v
 
       - name: Native benchmark smoke test
+        timeout-minutes: 3
         run: ./build/promenthus-bench > native_bench_smoke.json && head -c 400 native_bench_smoke.json
 
       - name: Upload native benchmark smoke JSON
