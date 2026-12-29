@@ -12,7 +12,7 @@ _LIB_NAMES = {
 }
 
 MAX_NAME = 128
-MAX_POINTS = 256
+MAX_POINTS = 4096
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 

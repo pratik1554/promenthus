@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/pratik1554/promenthus/actions/workflows/ci.yml/badge.svg)](https://github.com/pratik1554/promenthus/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-![Version](https://img.shields.io/badge/version-0.5.1-blue)
+![Version](https://img.shields.io/badge/version-0.6.0-blue)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Ubuntu%2024.04-lightgrey)
-![Tests](https://img.shields.io/badge/tests-73%20Python%20%2B%20C%20harness-brightgreen)
+![Tests](https://img.shields.io/badge/tests-85%20Python%20%2B%20C%20harness-brightgreen)
 
 **A real-time host monitoring platform in three layers** — a native C metrics engine,
 a Python routing/alerting layer (stdlib only), and a TypeScript dashboard (tsc only).
@@ -24,6 +24,7 @@ alerts that route to receivers and webhooks.
 - [Features](#features)
 - [Quick Start](#quick-start)
 - [Configuration & Alerting](#configuration--alerting)
+- [Persistence & Retention](#persistence--retention)
 - [API Reference](#api-reference)
 - [Security](#security)
 - [Scaling & Limits](#scaling--limits)
@@ -43,8 +44,9 @@ alerts that route to receivers and webhooks.
 ```
 
 - **`core/`** — C99 metrics engine (`promenthus-core.dll` / `libpromenthus-core.so`): hash-table
-  series index (100k series cap, lazy ring buffers 16 → 256 points), reader/writer locks,
-  batch-ingest ABI, native host + process samplers (Win32 on Windows, `/proc` + `statvfs` on Linux).
+  series index (100k series cap, lazy ring buffers 16 → 4,096 points ≈ 2.3 h at 2 s ticks),
+  reader/writer locks, batch-ingest ABI, native host + process samplers (Win32 on Windows,
+  `/proc` + `statvfs` on Linux).
 - **`routing/`** — Python stdlib-only package: ctypes binding, label-matcher alert routing,
   threshold rule engine with forecasting and anomalies, background collector, and a hardened
   threaded HTTP/1.1 JSON API that also serves the UI.
@@ -101,8 +103,10 @@ See the [alert-flow diagram](docs/diagrams/alert-flow.svg).
 - **Load simulator** — bounded CPU / disk-I/O bursts (`POST /api/simulate` or Host page buttons)
   to watch thresholds fire live.
 - **Prometheus exporter** — `GET /metrics` exposes all series and counters.
-- **Interactive charts** — click a gauge or sparkline for a full SVG chart with threshold lines
-  and a normalized compare overlay.
+- **Interactive charts** — click a gauge or sparkline for a full SVG chart with threshold lines,
+  a time-range selector (5 min → 7 days) and a normalized compare overlay.
+- **Persistence & retention** — everything survives restarts in SQLite: time-series samples,
+  silences, alert events, webhook deliveries, and cumulative counters.
 
 ## Quick Start
 
@@ -135,7 +139,8 @@ even with Windows' default `Restricted` script policy.
 ```bash
 # from routing/ (python on Windows, python3 on Linux)
 python -m promenthus.api --host 127.0.0.1 --port 8300 --interval 2 --token <secret>
-# flags: --no-collector disables host sampling; --token also reads PROMENTHUS_TOKEN
+# flags: --no-collector disables host sampling; --token reads PROMENTHUS_TOKEN;
+#        --db-path sets the SQLite file (default routing/data/promenthus.db, or PROMENTHUS_DB_PATH)
 ```
 
 - When `--token` is set, send header `X-Promenthus-Token: <secret>`. In the dashboard click the
@@ -181,6 +186,39 @@ A background collector (default every 2 s) samples the machine and ingests:
 | `host.disk.read.iops` / `write.iops` | Disk IOPS | PDH `PhysicalDisk` | `/proc/diskstats` ops |
 | *(process list)* | Top processes by CPU or RAM | `GetProcessTimes` + PSAPI | `/proc/<pid>/stat` + `statm` |
 
+## Persistence & Retention
+
+Everything important survives server restarts, stored in **SQLite** (`routing/data/promenthus.db` by default,
+WAL mode, zero new dependencies):
+
+| Data | Where persisted | Retention / horizon |
+| --- | --- | --- |
+| Raw samples | `samples` table (written synchronously on ingest + tick) | **24 hours** |
+| 1-minute rollups (avg / min / max) | `rollups` table (merged in the same transaction) | **30 days** |
+| In-memory hot ring (C core) | re-populated from SQLite on startup | **4,096 points** (~2.3 h at 2 s) |
+| Silences | `meta` table | until they expire |
+| Alert events | `events` table | last **500** stored (**50** loaded into memory) |
+| Webhook deliveries | `deliveries` table | last **200** stored (**20** loaded) |
+| Cumulative counters (`samples_ingested`, `alerts_routed`) | `meta` table | saved every 60 s and on shutdown |
+
+- **Answering "what happened an hour ago?"** — `GET /api/query?name=...&hours=1` reads persisted
+  data straight from SQLite (24 h raw, longer windows use 1-minute rollups), with `max_points`
+  decimation for charts. It works immediately after a restart, even for samples from an hour ago.
+- **Plain ring queries** — `GET /api/query?name=...&limit=...` still reads the in-memory C ring
+  (up to 4,096 points) with the original response shape.
+- **DB location** — change with `--db-path` or `PROMENTHUS_DB_PATH` (git-ignored `routing/data/`).
+  Retention pruning runs hourly, including with `--no-collector`. Raw data is pruned in whole minutes.
+- **Samples ingested** counts each accepted host or API sample once. A successful host tick
+  adds seven samples. Warm-up, rejected writes and startup restoration add none. Previously
+  collected host samples are not backfilled into the cumulative counter.
+- **Late samples** — the newest timestamp determines the current reading. Writing the same series
+  and second again replaces the value and recalculates that minute's aggregate. If only the
+  archived aggregate remains, the API rejects the whole batch with HTTP 409.
+- **Storage failures** — HTTP 503 means SQLite could not confirm the write. A failed commit
+  may leave the sample in memory. Retry using the original timestamps. `/api/health` reports
+  `persistence_failed` until a successful sample write and counts failures in `persistence_failures`
+  for the lifetime of the server.
+
 ## API Reference
 
 | Endpoint | Description |
@@ -197,7 +235,8 @@ A background collector (default every 2 s) samples the machine and ingests:
 | `POST /api/simulate` | Bounded CPU / disk-I/O load bursts (`kind: "cpu"\|"io"`, `seconds: 1–60`) |
 | `GET /api/series?offset=&limit=&q=` | Paginated series list with last value + timestamp |
 | `GET /api/last?name=<series>` | Most recent sample (value + ts) of a series |
-| `GET /api/query?name=<series>&limit=<n>` | Up to n recent points (max 256), sorted by timestamp |
+| `GET /api/query?name=<series>&limit=<n>` | Up to n recent points from memory (max 4,096), sorted by timestamp |
+| `GET /api/query?name=<series>&hours=<h>&max_points=<m>` | Persisted history window (hours 0–720; raw ≤24 h, rollups beyond; decimated) |
 | `POST /api/samples` | Ingest one sample or a list (max 50,000 / request, body ≤ 16 MB) |
 | `POST /api/alerts` | Route alert(s) to receivers by label matchers |
 | `GET /api/receivers` | List configured receivers |
@@ -229,18 +268,20 @@ curl -X POST http://127.0.0.1:8300/api/simulate -H "Content-Type: application/js
 ## Scaling & Limits
 
 - Series lookup is O(1) (FNV-1a hash table, rehash at 2× load factor); up to 100,000 series.
-- Ring buffers grow lazily from 16 to 256 points on demand; query results are timestamp-sorted
-  and deduplicated by `ts`.
+- Ring buffers grow lazily from 16 to 4,096 points on demand (max 64 KB per full series); SQLite
+  holds the durable 24 h raw + 30-day rollup history; query results are timestamp-sorted and
+  deduplicated by `ts`.
 - Queries run under shared (reader) locks and in parallel; ingest takes an exclusive lock.
 - Series list names are cached across requests; `/metrics` output is cached for 1 s.
 - HTTP server is threaded with HTTP/1.1 keep-alive, 128-deep accept queue and 64-thread cap.
 
 ## Testing & CI
 
-- **73 Python unittests** covering storage, API endpoints, security hardening (incl. desync & CSRF),
-  rules CRUD and state machine, silences, webhooks, forecasting/anomalies, and collector behaviour.
-- **C test harness** (`core/tests/test_core.c`) run via `ctest` in both build scripts: ring growth/wrap,
-  atomic batch validation, same-timestamp overwrite, process sorting, host stats sanity.
+- **85 Python unittests** covering storage, API endpoints, security hardening (incl. desync & CSRF),
+  rules CRUD and state machine, silences, webhooks, forecasting/anomalies, collector behaviour, and
+  **SQLite persistence** (store units + a real server-restart integration test).
+- **C test harness** (`core/tests/test_core.c`) run via `ctest` in both build scripts: ring growth/wrap
+  to 4,096, atomic batch validation, same-timestamp overwrite, process sorting, host stats sanity.
 - **CI** (`.github/workflows/ci.yml`) runs a matrix of `windows-latest` and `ubuntu-24.04` on every
   push and pull request.
 
@@ -282,7 +323,8 @@ promenthus/
 ├── routing/
 │   ├── promenthus/                     # api, collector, rules, analysis, router, binding
 │   ├── rules.json, receivers.json      # alert rules and receivers (+ webhooks)
-│   └── tests/                          # Python unittest suites
+│   ├── data/                           # SQLite DB (runtime, git-ignored)
+│   └── tests/                          # Python unittest suites (incl. store tests)
 ├── ui/src/                             # main.ts, api.ts, views/, styles.css, index.html
 ├── scripts/build.ps1, dev.ps1, build.sh, dev.sh
 ├── build.cmd, dev.cmd                  # PowerShell-policy-safe Windows entry points
@@ -296,12 +338,12 @@ promenthus/
 
 | Metric | Value |
 | --- | --- |
-| Source lines (C + Python + UI + scripts) | **~7,430 lines** |
-| — C core + C tests (5 files) | 1,127 lines |
-| — Python routing (excl. tests) | 1,677 lines |
-| — Python tests | 966 lines (73 tests) |
-| — TypeScript + CSS + HTML (14 files) | 3,572 lines |
-| Automated tests | **73 Python tests + C harness (ctest)** |
+| Source lines (C + Python + UI + scripts) | **8,375 lines** |
+| — C core + C tests (5 files) | 1,163 lines |
+| — Python routing (excl. tests) | 2,152 lines |
+| — Python tests | 1,318 lines (85 tests) |
+| — TypeScript + CSS + HTML (14 files) | 3,659 lines |
+| Automated tests | **85 Python tests + C harness (ctest)** |
 | Platforms | **Windows (10/11, Server 2019+)** and **Ubuntu 24.04 LTS** |
 | HTTP routes | 16 `/api` paths (incl. CRUD subpaths) + Prometheus `/metrics` |
 | UI views | 4 (Host, Overview, Metrics, Alerts) + chart explorer modal |
@@ -315,13 +357,13 @@ promenthus/
   build & tests, troubleshooting). Also published via GitHub Pages from `docs/`.
 - **Diagrams:** [`docs/diagrams/architecture.svg`](docs/diagrams/architecture.svg) ·
   [`docs/diagrams/alert-flow.svg`](docs/diagrams/alert-flow.svg)
-- **Screenshots:** [`docs/screenshots/`](docs/screenshots/) — Host, Overview, Metrics, Alerts, and the chart explorer (captured from v0.5.1)
+- **Screenshots:** [`docs/screenshots/`](docs/screenshots/) — Host, Overview, Metrics, Alerts, and the chart explorer
 - **Project docs:** [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md) · [SECURITY.md](SECURITY.md)
 
 ## Roadmap
 
-Tiered retention & downsampling, persistence / WAL, external `/metrics` scrape targets,
-SLO / error budgets, and realtime push via Server-Sent Events.
+External `/metrics` scrape targets, SLO / error budgets, realtime push via Server-Sent Events,
+and Gorilla columnar compression for multi-month raw retention.
 
 ## References, Credits & License
 

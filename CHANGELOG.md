@@ -3,6 +3,29 @@
 All notable changes to Promenthus are documented here. The format is loosely based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.6.0] — 2026-12-29
+
+### Added
+
+- **SQLite persistence** (`routing/promenthus/store.py`, stdlib `sqlite3`, WAL mode) for time-series
+  samples, silences, alert events (last 500 stored / 50 loaded), webhook deliveries (last 200 stored /
+  20 loaded), and cumulative `samples_ingested` / `alerts_routed` counters.
+- **Tiered retention**: 24 hours of raw samples plus 30 days of 1-minute rollups (min/max/avg via exact
+  sum and count merging), with hourly pruning from the collector.
+- Startup restore: persisted series are loaded back into the C ring before the collector starts.
+- **`GET /api/query?name=...&hours=...&max_points=...`** (or `since=<ts>`): long-horizon persisted
+  range queries up to 30 days (raw samples ≤ 24 h, 1-minute rollups beyond) with bucket-mean decimation.
+- **Chart modal time-range selector**: Last 5 min / 30 min (default) / 1 hour / 4 hours / 24 hours / 7 days,
+  querying persisted history so charts work right after a restart; compare overlay uses the same window.
+- `--db-path` CLI flag / `PROMENTHUS_DB_PATH` env var for the database file (default
+  `routing/data/promenthus.db`, git-ignored).
+
+### Changed
+
+- In-memory C ring buffer capacity increased **256 → 4,096 points** (~2.3 h at a 2 s tick), still lazy
+  16 → 4,096 growth (`PROMENTHUS_POINTS_PER_SERIES`).
+- Version bumped to 0.6.0; 12 new persistence/retention tests added (85 Python tests total).
+
 ## [0.5.1] — 2026-12-29
 
 ### Added
@@ -73,5 +96,6 @@ All notable changes to Promenthus are documented here. The format is loosely bas
 
 - Initial three-layer skeleton (C core DLL, Python ctypes routing + HTTP API, TypeScript dashboard).
 
+[0.6.0]: https://github.com/pratik1554/promenthus
 [0.5.1]: https://github.com/pratik1554/promenthus
 [0.5.0]: https://github.com/pratik1554/promenthus

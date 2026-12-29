@@ -4,6 +4,10 @@ ui/node_modules/
 __pycache__/
 *.pyc
 *.egg-info/
+routing/data/
+*.db
+*.db-wal
+*.db-shm
 .venv/
 *.tmp
 .env

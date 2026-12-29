@@ -12,7 +12,7 @@
 #endif
 
 #define PROMENTHUS_MAX_NAME 128
-#define PROMENTHUS_POINTS_PER_SERIES 256
+#define PROMENTHUS_POINTS_PER_SERIES 4096
 
 /*
  * Return codes used across the API:

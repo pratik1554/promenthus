@@ -21,7 +21,10 @@ function buildSvg(
   const pad = { l: 50, r: 14, t: 16, b: 26 };
   const plotW = width - pad.l - pad.r;
   const plotH = height - pad.t - pad.b;
-  const xs = (i: number, n: number) => pad.l + (n <= 1 ? plotW / 2 : (i / (n - 1)) * plotW);
+  const times = primary.concat(compare ?? []).map((p) => p.ts);
+  const start = Math.min(...times);
+  const end = Math.max(...times);
+  const xs = (ts: number) => pad.l + plotW * (end === start ? 0.5 : (ts - start) / (end - start));
 
   let lo: number;
   let hi: number;
@@ -67,11 +70,11 @@ function buildSvg(
       mapper = ys;
     }
     const coords = points
-      .map((p, i) => `${xs(i, points.length).toFixed(1)},${mapper(p.value).toFixed(1)}`)
+      .map((p) => `${xs(p.ts).toFixed(1)},${mapper(p.value).toFixed(1)}`)
       .join(" ");
     svg.append(svgEl("polyline", { points: coords, class: `chart-line ${cls}` }));
     const last = points[points.length - 1];
-    svg.append(svgEl("circle", { cx: xs(points.length - 1, points.length), cy: mapper(last.value), r: 3, class: `chart-dot ${cls}` }));
+    svg.append(svgEl("circle", { cx: xs(last.ts), cy: mapper(last.value), r: 3, class: `chart-dot ${cls}` }));
   };
 
   addSeries(primary, "primary");
@@ -87,12 +90,15 @@ function buildSvg(
     }
   }
 
-  const fmt = (ts: number) => new Date(ts * 1000).toLocaleTimeString();
+  const fmt = (ts: number) => {
+    const date = new Date(ts * 1000);
+    return end - start >= 86400 ? date.toLocaleString() : date.toLocaleTimeString();
+  };
   const left = svgEl("text", { x: pad.l, y: height - 8, class: "chart-axis" });
-  left.textContent = fmt(primary[0].ts);
+  left.textContent = fmt(start);
   svg.append(left);
   const right = svgEl("text", { x: width - pad.r, y: height - 8, class: "chart-axis", "text-anchor": "end" });
-  right.textContent = fmt(primary[primary.length - 1].ts);
+  right.textContent = fmt(end);
   svg.append(right);
   return svg as SVGSVGElement;
 }
@@ -123,6 +129,18 @@ export function openChart(series: string): void {
   const chartArea = h("div", { class: "chart-area" }, h("div", { class: "empty" }, "Loading chart…"));
   const legendEl = h("div", { class: "chart-legend" });
   const infoEl = h("span", { class: "muted" }, "");
+  const rangeSel = h("select", { "aria-label": "Chart time range" });
+  const ranges: { value: string; label: string }[] = [
+    { value: "0.083333", label: "Last 5 min" },
+    { value: "0.5", label: "Last 30 min" },
+    { value: "1", label: "Last 1 hour" },
+    { value: "4", label: "Last 4 hours" },
+    { value: "24", label: "Last 24 hours" },
+    { value: "168", label: "Last 7 days" },
+  ];
+  for (const r of ranges) rangeSel.append(h("option", { value: r.value }, r.label));
+  rangeSel.value = "0.5";
+
   const compareSel = h("select", { "aria-label": "Compare with series" }, h("option", { value: "" }, "Compare: none"));
 
   const modal = h(
@@ -135,6 +153,7 @@ export function openChart(series: string): void {
       h(
         "div",
         { class: "modal-actions" },
+        rangeSel,
         compareSel,
         h("button", { class: "icon-btn", type: "button", "aria-label": "Close chart", onclick: close }, iconX()),
       ),
@@ -168,51 +187,74 @@ export function openChart(series: string): void {
         legendItem("compare", `${compareSel.value} — last ${formatValue(lastC.value)} (normalized)`),
       );
     } else {
+      if (compareSel.value) {
+        legendEl.append(h("span", {}, `${compareSel.value} — no comparison data available`));
+      }
       for (const r of rules) {
         legendEl.append(legendItem(r.severity, `${r.name}: ${r.op} ${r.threshold}`));
       }
     }
   }
 
-  async function loadCompare(name: string): Promise<void> {
-    if (!name) {
-      compare = null;
-      render();
-      return;
-    }
+  let sourceLabel = "raw samples";
+
+  function updateInfo(): void {
+    const label = ranges.find((r) => r.value === rangeSel.value)?.label ?? "window";
+    const span = primary.length > 0 ? primary[primary.length - 1].ts - primary[0].ts : 0;
+    infoEl.textContent = `${label} · span ${span}s · ${sourceLabel} · ${rules.length} threshold rule${
+      rules.length === 1 ? "" : "s"
+    }`;
+  }
+
+  let requestId = 0;
+  async function loadWindow(): Promise<void> {
+    const id = ++requestId;
+    const hours = Number(rangeSel.value);
+    const other = compareSel.value;
+    const fetchPoints = async (name: string) => {
+      try {
+        return await api.queryRange(name, hours, 240);
+      } catch {
+        const data = await api.query(name, 256);
+        const cutoff = Date.now() / 1000 - hours * 3600;
+        return { points: data.points.filter((p) => p.ts >= cutoff), source: "memory" };
+      }
+    };
     try {
-      const data = await api.query(name, 256);
-      compare = data.points;
+      const [data, second] = await Promise.all([
+        fetchPoints(series),
+        other ? fetchPoints(other).catch(() => null) : null,
+      ]);
+      if (id !== requestId) return;
+      primary = data.points;
+      compare = second?.points.length ? second.points : null;
+      sourceLabel = data.source === "rollups" ? "1-min rollups"
+        : data.source === "memory" ? "memory ring" : "raw samples";
+      updateInfo();
       render();
     } catch {
-      compare = null;
-      render();
+      if (id !== requestId) return;
+      clear(chartArea);
+      clear(legendEl);
+      infoEl.textContent = "";
+      chartArea.append(h("div", { class: "empty" }, "Failed to load chart data."));
     }
   }
 
-  compareSel.addEventListener("change", () => void loadCompare(compareSel.value));
+  rangeSel.addEventListener("change", () => void loadWindow());
+  compareSel.addEventListener("change", () => void loadWindow());
 
   void (async () => {
     try {
-      const [data, active, page] = await Promise.all([
-        api.query(series, 256),
-        api.activeAlerts(),
-        api.series(0, 100),
-      ]);
-      primary = data.points;
+      const [active, page] = await Promise.all([api.activeAlerts(), api.series(0, 100)]);
       rules = active.rules.filter((r) => r.series === series);
       for (const s of page.series) {
         if (s.name !== series) compareSel.append(h("option", { value: s.name }, s.name));
       }
-      if (primary.length > 0) {
-        const span = primary[primary.length - 1].ts - primary[0].ts;
-        infoEl.textContent = `Window: last ${span}s · ${rules.length} threshold rule${rules.length === 1 ? "" : "s"}`;
-      }
-      render();
     } catch {
-      clear(chartArea);
-      chartArea.append(h("div", { class: "empty" }, "Failed to load chart data."));
+      /* rules and compare list are optional */
     }
+    await loadWindow();
   })();
 }
 

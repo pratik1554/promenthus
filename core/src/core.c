@@ -20,7 +20,7 @@ static void unlock_write(void) { pthread_rwlock_unlock(&g_lock); }
 #endif
 
 #ifndef PROMENTHUS_VERSION
-#define PROMENTHUS_VERSION "0.5.1"
+#define PROMENTHUS_VERSION "0.6.0"
 #endif
 
 #define INITIAL_BUCKETS 256
@@ -132,18 +132,35 @@ static void series_grow(series_t* s) {
 }
 
 static void series_append(series_t* s, double value, long long ts) {
-    if (s->count > 0) {
-        int last = (s->head + s->cap - 1) % s->cap;
-        if (s->points[last].ts == ts) {
-            s->points[last].value = value;
-            return;
+    /* Append in constant time for increasing timestamps. For late arrivals,
+       locate the insertion point before growing or evicting anything. */
+    int pos = s->count;
+    if (pos && ts <= s->points[(s->head + s->cap - 1) % s->cap].ts) {
+        int start = (s->head + s->cap - s->count) % s->cap;
+        int low = 0;
+        while (low < pos) {
+            int mid = (low + pos) / 2;
+            promenthus_point_t* point = &s->points[(start + mid) % s->cap];
+            if (point->ts == ts) {
+                point->value = value;
+                return;
+            }
+            if (point->ts < ts) low = mid + 1;
+            else pos = mid;
         }
     }
     if (s->count == s->cap && s->cap < PROMENTHUS_POINTS_PER_SERIES) {
         series_grow(s);
     }
-    s->points[s->head].value = value;
-    s->points[s->head].ts = ts;
+    if (pos == 0 && s->count == s->cap) return;
+    int dest = s->head;
+    for (int i = s->count; i > pos; --i) {
+        int prev = (dest + s->cap - 1) % s->cap;
+        s->points[dest] = s->points[prev];
+        dest = prev;
+    }
+    s->points[dest].value = value;
+    s->points[dest].ts = ts;
     s->head = (s->head + 1) % s->cap;
     if (s->count < s->cap) s->count++;
 }
@@ -174,23 +191,30 @@ int promenthus_ingest_batch(const promenthus_sample_in_t* samples, int count) {
     }
 
     lock_write();
-    size_t new_count = 0;
-    for (int i = 0; i < count; i++) {
-        if (!find_series(samples[i].name)) new_count++;
-    }
-    if (g_count + new_count > MAX_SERIES) {
-        unlock_write();
-        return -2;
-    }
+    /* Reserve each distinct series once before changing any samples. */
+    size_t before = g_count;
     int rc = 0;
     for (int i = 0; i < count; i++) {
-        series_t* s = find_series(samples[i].name);
-        if (!s) s = create_series(samples[i].name);
-        if (!s) {
+        const char* name = samples[i].name;
+        if (!find_series(name) && !create_series(name)) {
+            /* Reverse creation order also works after rehashing by
+               unlinking each entry from its current bucket. */
+            while (g_count > before) {
+                series_t* s = g_list[--g_count];
+                series_t** link = &g_buckets[hash_name(s->name) % g_bucket_count];
+                while (*link != s) link = &(*link)->next;
+                *link = s->next;
+                free(s->points);
+                free(s);
+            }
             rc = -2;
             break;
         }
-        series_append(s, samples[i].value, samples[i].ts);
+    }
+    if (rc == 0) {
+        for (int i = 0; i < count; i++) {
+            series_append(find_series(samples[i].name), samples[i].value, samples[i].ts);
+        }
     }
     unlock_write();
     return rc;

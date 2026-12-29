@@ -47,18 +47,30 @@ int main(void) {
     CHECK(n == 1, "same ts does not append a second point");
     CHECK(pts[0].value == 9.0, "same ts overwrites value");
 
-    /* ring growth 16 -> ... -> 256 and wrap-around */
-    for (int i = 0; i < 300; i++) {
+    /* ring growth 16 -> ... -> 4096 and wrap-around */
+    static promenthus_point_t big[4300];
+    for (int i = 0; i < 4300; i++) {
         promenthus_ingest_sample("t.wrap", (double)i, i);
     }
-    promenthus_point_t big[300];
-    n = promenthus_query_range("t.wrap", big, 300);
-    CHECK(n == 256, "ring capped at 256 points");
-    CHECK(big[0].value == 44.0 && big[255].value == 299.0, "ring keeps newest 256 in order");
+    n = promenthus_query_range("t.wrap", big, 4300);
+    CHECK(n == 4096, "ring capped at 4096 points");
+    CHECK(big[0].value == 204.0 && big[4095].value == 4299.0, "ring keeps newest 4096 in order");
 
     int small_n = promenthus_query_range("t.wrap", big, 5);
     CHECK(small_n == 5, "range honours max_points");
-    CHECK(big[0].value == 295.0 && big[4].value == 299.0, "range returns the newest tail");
+    CHECK(big[0].value == 4295.0 && big[4].value == 4299.0, "range returns the newest tail");
+
+    promenthus_ingest_sample("t.wrap", -1, 1);
+    promenthus_ingest_sample("t.wrap", 77, 205);
+    n = promenthus_query_range("t.wrap", big, 4300);
+    CHECK(n == 4096 && big[0].ts == 204 && big[1].value == 77, "wrapped ring corrections");
+    CHECK(promenthus_query_last("t.wrap", &v, &ts) == 0 && ts == 4299, "late data keeps latest");
+    for (int i = 0; i < 4100; ++i) promenthus_ingest_sample("t.gap", i, i * 2);
+    promenthus_ingest_sample("t.gap", 99, 11);
+    n = promenthus_query_range("t.gap", big, 4300);
+    CHECK(n == 4096 && big[0].ts == 10 && big[1].ts == 11 && big[2].ts == 12,
+          "late insert evicts only oldest point");
+    for (int i = 1; i < n; ++i) CHECK(big[i-1].ts < big[i].ts, "strict timestamp order");
 
     /* series listing */
     CHECK(promenthus_series_count() >= 3, "series count");

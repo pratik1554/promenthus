@@ -1,4 +1,4 @@
-import { api } from "../api.js";
+import { api, type SeriesInfo } from "../api.js";
 import { clear, h } from "../dom.js";
 import { formatAge, formatCount, formatUptime, formatValue } from "../format.js";
 import { icon } from "../icons.js";
@@ -12,12 +12,43 @@ function kpiCard(iconName: string, accent: string, label: string, sub: string) {
     h("div", { class: `kpi-icon ${accent}` }, icon(iconName, 19)),
     h("div", { class: "kpi-body" }, h("div", { class: "kpi-label" }, label), value, h("div", { class: "kpi-sub" }, sub)),
   );
-  return { card, value };
+  return { card, value, caption: card.querySelector<HTMLElement>(".kpi-sub")! };
+}
+
+// A browser observation is a new (series, timestamp), never a timer estimate.
+// The first poll establishes a baseline, including data restored from disk.
+const hostNames = new Set([
+  "host.cpu.usage", "host.mem.usage", "host.disk.usage", "host.disk.read.bps",
+  "host.disk.write.bps", "host.disk.read.iops", "host.disk.write.iops",
+]);
+
+export function trackHostReadings() {
+  const latest = new Map<string, number>();
+  let observed = 0;
+  let previousUptime = 0;
+  return (rows: SeriesInfo[], uptime: number) => {
+    if (uptime < previousUptime) {
+      latest.clear();
+      observed = 0;
+    }
+    previousUptime = uptime;
+    for (const { name, ts } of rows) {
+      if (!hostNames.has(name) || ts === undefined || !Number.isFinite(ts)) continue;
+      const prior = latest.get(name);
+      if (prior !== undefined && ts <= prior) continue;
+      if (prior !== undefined) observed++;
+      latest.set(name, ts);
+    }
+    return observed;
+  };
 }
 
 export function createOverviewView(): View {
   let seriesVal!: HTMLDivElement;
   let samplesVal!: HTMLDivElement;
+  let samplesCaption!: HTMLElement;
+  const observedVal = h("span", {}, "—");
+  const observe = trackHostReadings();
   let alertsVal!: HTMLDivElement;
   let uptimeVal!: HTMLDivElement;
   let coreEl!: HTMLElement;
@@ -32,11 +63,12 @@ export function createOverviewView(): View {
 
     mount(container) {
       const series = kpiCard("series", "accent-blue", "Active series", "Time series in the C core");
-      const samples = kpiCard("samples", "accent-cyan", "Samples ingested", "Since API start");
-      const alerts = kpiCard("routed", "accent-violet", "Alerts routed", "Since API start");
+      const samples = kpiCard("samples", "accent-cyan", "Samples ingested", "Host and API samples · cumulative");
+      const alerts = kpiCard("routed", "accent-violet", "Alerts routed", "Cumulative total");
       const uptime = kpiCard("uptime", "accent-emerald", "API uptime", "Current process");
       seriesVal = series.value;
       samplesVal = samples.value;
+      samplesCaption = samples.caption;
       alertsVal = alerts.value;
       uptimeVal = uptime.value;
 
@@ -52,6 +84,8 @@ export function createOverviewView(): View {
           "dl",
           { class: "status-list" },
           h("div", { class: "status-row" }, h("dt", {}, "API health"), h("dd", {}, healthBadge)),
+          h("div", { class: "status-row", title: "New host readings seen since opening Overview. Refreshes may skip samples." },
+            h("dt", {}, "Host readings seen on this page"), h("dd", {}, observedVal)),
           h("div", { class: "status-row" }, h("dt", {}, "Core version"), h("dd", {}, coreEl)),
           h("div", { class: "status-row" }, h("dt", {}, "API version"), h("dd", {}, apiEl)),
         ),
@@ -101,7 +135,13 @@ export function createOverviewView(): View {
       try {
         const [stats, page] = await Promise.all([api.stats(), api.series(0, 8)]);
         seriesVal.textContent = formatCount(stats.series_count);
-        samplesVal.textContent = formatCount(stats.samples_ingested);
+        samplesVal.textContent = formatValue(stats.samples_ingested);
+        samplesCaption.textContent = stats.counts_host_samples
+          ? "Host and API samples · cumulative"
+          : "Host counting unconfirmed · restart backend";
+        const hosts = page.total <= page.series.length ? page.series
+          : (await api.series(0, 100, "host.").catch(() => page)).series;
+        observedVal.textContent = formatValue(observe(hosts, stats.uptime_seconds));
         alertsVal.textContent = formatCount(stats.alerts_routed);
         uptimeVal.textContent = formatUptime(stats.uptime_seconds);
         coreEl.textContent = stats.core_version;

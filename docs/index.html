@@ -153,8 +153,9 @@
     <a class="nav-link" href="#security">Security</a>
     <a class="nav-link" href="#testing">Build &amp; tests</a>
     <a class="nav-link" href="#troubleshooting">Troubleshooting</a>
+    <a class="nav-link" href="#persistence-notes">Persistence</a>
     <a class="nav-link" href="#roadmap">Roadmap</a>
-    <div class="side-foot">promenthus-core 0.5.1 · API v0.5.1</div>
+    <div class="side-foot">promenthus-core 0.6.0 · API v0.6.0</div>
   </nav>
 
   <main>
@@ -167,11 +168,11 @@
         that route to receivers and webhooks.
       </p>
       <div class="badges">
-        <span class="badge b-blue">C99 core · &lt;4 KB max per series</span>
+        <span class="badge b-blue">C99 core · 4,096-pt lazy rings</span>
         <span class="badge b-cyan">Python 3.11+ · stdlib-only</span>
         <span class="badge b-violet">TypeScript UI · zero deps</span>
         <span class="badge b-blue">Windows · Ubuntu 24.04</span>
-        <span class="badge b-green">73 Python + C tests</span>
+        <span class="badge b-green">SQLite persistence · 85 Python + C tests</span>
       </div>
       <div class="grid-3" style="margin-top: 22px;">
         <div class="card">
@@ -366,7 +367,8 @@
             <tr><td><code>POST /api/simulate</code></td><td>Bounded CPU / disk-I/O load bursts for demos</td></tr>
             <tr><td><code>GET /api/series?offset=&amp;limit=&amp;q=</code></td><td>Paginated series list with last value + timestamp</td></tr>
             <tr><td><code>GET /api/last?name=&lt;series&gt;</code></td><td>Most recent sample (value + ts) of a series</td></tr>
-            <tr><td><code>GET /api/query?name=&lt;series&gt;&amp;limit=&lt;n&gt;</code></td><td>Up to n recent points (max 256), oldest first</td></tr>
+            <tr><td><code>GET /api/query?name=&lt;series&gt;&amp;limit=&lt;n&gt;</code></td><td>Up to n recent points from the C ring (max 4,096), oldest first</td></tr>
+            <tr><td><code>GET /api/query?name=&lt;series&gt;&amp;hours=&lt;h&gt;&amp;max_points=&lt;m&gt;</code></td><td>Persisted history from SQLite (up to 720 h): raw ≤24 h, 1-min rollups beyond; decimated to m points (default 240). Works across restarts.</td></tr>
             <tr><td><code>POST /api/samples</code></td><td>Ingest one sample or a list (max 50,000 / request, body ≤ 16 MB)</td></tr>
             <tr><td><code>POST /api/alerts</code></td><td>Route alert(s) to receivers by label matchers</td></tr>
             <tr><td><code>GET /api/receivers</code></td><td>List configured receivers</td></tr>
@@ -438,7 +440,7 @@ cd routing
 python -m unittest discover -s tests -t . -v</code></pre>
         </div>
       </div>
-      <p class="faint" style="margin-top: 10px;">73 Python tests + a C harness (ctest) cover storage, API, validation, security hardening, rules CRUD, silences, webhooks, analysis and collector behaviour. CI matrix: windows-latest + ubuntu-24.04.</p>
+      <p class="faint" style="margin-top: 10px;">85 Python tests + a C harness (ctest) cover storage, API, validation, security hardening, rules CRUD, silences, webhooks, analysis, collector behaviour and SQLite persistence (incl. a real server-restart test). CI matrix: windows-latest + ubuntu-24.04.</p>
     </section>
 
     <section id="troubleshooting">
@@ -464,17 +466,23 @@ python -m unittest discover -s tests -t . -v</code></pre>
       <h2>Roadmap</h2>
       <div class="card">
         <ul class="clean">
-          <li><strong>Tiered retention &amp; downsampling</strong> — raw ring → 1-min aggregates (24 h) → hourly aggregates (30 days).</li>
-          <li><strong>Persistence / WAL</strong> — survive restarts, crash recovery, CSV/JSON export.</li>
           <li><strong>External scrape targets</strong> — pull <code>/metrics</code> from other services into the same engine.</li>
           <li><strong>SLOs &amp; error budgets</strong> — availability windows and burn-rate alerts.</li>
           <li><strong>Realtime push</strong> — Server-Sent Events replacing 2 s polling.</li>
+          <li><strong>Columnar compression</strong> — Gorilla encoding for multi-month raw retention.</li>
         </ul>
       </div>
     </section>
 
+    <section id="persistence-notes">
+      <h2>Persistence &amp; retention (v0.6.0)</h2>
+      <div class="card">
+        <p>All time-series samples, silences, alert events (last 500 stored / 50 loaded), webhook deliveries (last 200 stored / 20 loaded) and cumulative counters persist in <strong>SQLite</strong> (<code>routing/data/promenthus.db</code>, WAL mode, <code>--db-path</code> or <code>PROMENTHUS_DB_PATH</code>). Raw samples are kept <strong>24 hours</strong> and 1-minute rollups <strong>30 days</strong>. On startup the 4,096-point C ring is repopulated from SQLite before the collector starts. Click any gauge or sparkline to open the chart explorer, which now has a <strong>time-range selector</strong> (5 min → 7 days) backed by persisted history.</p>
+      </div>
+    </section>
+
     <footer class="page">
-      Promenthus v0.5.1 — documentation · open <code>docs/index.html</code> in any browser (no server required) · <a href="https://github.com/pratik1554/promenthus/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/pratik1554/promenthus/blob/main/CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/pratik1554/promenthus/blob/main/SECURITY.md">Security</a> · Licensed under the <a href="https://github.com/pratik1554/promenthus/blob/main/LICENSE">Apache License 2.0</a>.
+      Promenthus v0.6.0 — documentation · open <code>docs/index.html</code> in any browser (no server required) · <a href="https://github.com/pratik1554/promenthus/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/pratik1554/promenthus/blob/main/CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/pratik1554/promenthus/blob/main/SECURITY.md">Security</a> · Licensed under the <a href="https://github.com/pratik1554/promenthus/blob/main/LICENSE">Apache License 2.0</a>.
     </footer>
   </main>
 </div>

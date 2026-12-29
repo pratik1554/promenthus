@@ -7,6 +7,8 @@ import time
 import urllib.request
 
 from .analysis import linear_forecast, zscore_anomalies
+from .binding import CoreError
+from .store import ArchivedBucketError
 from .router import RECEIVERS_PATH, Router
 from .rules import RULES_PATH, RuleEngine, load_rules
 
@@ -23,6 +25,8 @@ SERIES_WRITE_IOPS = "host.disk.write.iops"
 MAX_EVENTS = 50
 MAX_DELIVERIES = 20
 FORECAST_HORIZON = 6 * 3600
+MAINTENANCE_INTERVAL = 3600
+META_SAVE_INTERVAL = 60
 
 
 def _mtime(path):
@@ -32,18 +36,40 @@ def _mtime(path):
         return None
 
 
+class PersistenceError(RuntimeError):
+    pass
+
+
 class Monitoring:
-    def __init__(self, core, router, interval=2.0, stats_bump=None):
+    def __init__(self, core, router, interval=2.0, stats_bump=None, store=None, stats_provider=None):
         self.core = core
         self.router = router
         self.interval = interval
         self.engine = RuleEngine(load_rules())
-        self._stats_bump = stats_bump or (lambda key: None)
+        self._stats_bump = stats_bump or (lambda key, amount: None)
+        self._store = store
+        self._stats_provider = stats_provider
         self._lock = threading.Lock()
+        self.persistence_failed = False
+        self.persistence_failures = 0
         self._latest = None
         self._events = []
         self._deliveries = []
         self.silences = {}
+        if self._store is not None:
+            try:
+                self._events = self._store.load_events(MAX_EVENTS)
+                self._deliveries = self._store.load_deliveries(MAX_DELIVERIES)
+                saved = self._store.load_meta("silences", {}) or {}
+                now0 = time.time()
+                if isinstance(saved, dict):
+                    self.silences = {
+                        k: float(v)
+                        for k, v in saved.items()
+                        if isinstance(v, (int, float)) and float(v) > now0
+                    }
+            except Exception:
+                logger.exception("restoring persisted alert state from SQLite failed")
         self._stop = threading.Event()
         self._thread = None
         self.enabled = False
@@ -52,6 +78,8 @@ class Monitoring:
         self._warmup = 1
         self._rules_mtime = _mtime(RULES_PATH)
         self._receivers_mtime = _mtime(RECEIVERS_PATH)
+        self._last_prune = time.time()
+        self._last_meta_save = time.time()
 
     def start(self):
         if self._thread is not None:
@@ -75,25 +103,46 @@ class Monitoring:
                 logger.exception("collector tick failed")
             self._stop.wait(self.interval)
 
+    def _save_silences(self):
+        if self._store is None:
+            return
+        with self._lock:
+            snap = dict(self.silences)
+        try:
+            self._store.save_meta("silences", snap)
+        except Exception:
+            logger.exception("failed to persist silences")
+
     def update_rules(self, new_rules):
         with self._lock:
             names = {r.name for r in new_rules}
+            before = len(self.silences)
             self.silences = {k: v for k, v in self.silences.items() if k in names}
+            pruned = len(self.silences) != before
             self.engine = self.engine.with_rules(new_rules)
+        if pruned:
+            self._save_silences()
 
     def set_silence(self, rule_name, until_ts):
         with self._lock:
             self.silences[rule_name] = until_ts
+        self._save_silences()
 
     def clear_silence(self, rule_name):
         with self._lock:
             self.silences.pop(rule_name, None)
+        self._save_silences()
 
     def silence_list(self):
         now = time.time()
         with self._lock:
+            before = len(self.silences)
             self.silences = {k: v for k, v in self.silences.items() if v > now}
-            return [{"rule": k, "until": v} for k, v in self.silences.items()]
+            out = [{"rule": k, "until": v} for k, v in self.silences.items()]
+            changed = len(self.silences) != before
+        if changed:
+            self._save_silences()
+        return out
 
     # ---------- config hot reload from disk ----------
 
@@ -115,6 +164,51 @@ class Monitoring:
                 logger.info("reloaded receivers from %s", RECEIVERS_PATH.name)
             except Exception:
                 logger.exception("failed to reload receivers.json — keeping previous receivers")
+
+    # ---------- persistence of samples & maintenance ----------
+
+    def ingest(self, samples):
+        """Count accepted host and API samples once, after a successful write."""
+        count = self._write_samples(samples)
+        self._stats_bump("samples_ingested", count)
+        return count
+
+    def _write_samples(self, samples):
+        if self._store is None:
+            return self.core.ingest_batch(samples)
+        try:
+            count = self._store.write_samples(
+                samples, before_commit=lambda: self.core.ingest_batch(samples)
+            )
+        except (CoreError, ArchivedBucketError):
+            raise
+        except Exception as exc:
+            with self._lock:
+                self.persistence_failed = True
+                self.persistence_failures += 1
+            logger.exception("failed to persist samples to SQLite")
+            raise PersistenceError("sample persistence failed") from exc
+        with self._lock:
+            self.persistence_failed = False
+        return count
+
+    def maintenance(self):
+        if self._store is None:
+            return
+        now = time.time()
+        if now - self._last_meta_save >= META_SAVE_INTERVAL:
+            self._last_meta_save = now
+            if self._stats_provider is not None:
+                try:
+                    self._store.save_meta("stats", self._stats_provider())
+                except Exception:
+                    logger.exception("failed to persist stats counters")
+        if now - self._last_prune >= MAINTENANCE_INTERVAL:
+            self._last_prune = now
+            try:
+                self._store.prune(now)
+            except Exception:
+                logger.exception("retention prune failed")
 
     # ---------- rule evaluation ----------
 
@@ -163,8 +257,13 @@ class Monitoring:
                     )
                 self._events.insert(0, ev)
             del self._events[MAX_EVENTS:]
-        for _ in range(routed):
-            self._stats_bump("alerts_routed")
+        if routed:
+            self._stats_bump("alerts_routed", routed)
+        if events and self._store is not None:
+            try:
+                self._store.record_events(events)
+            except Exception:
+                logger.exception("failed to persist alert events")
         for url, ev in webhooks:
             threading.Thread(target=self._deliver_webhook, args=(url, ev), daemon=True).start()
         return events
@@ -174,6 +273,7 @@ class Monitoring:
             self._check_config_reload()
         except Exception:
             logger.exception("config reload check failed")
+        self.maintenance()
         stats = self.core.host_stats()
         if stats is None:
             self.last_error = "host_stats unavailable"
@@ -194,10 +294,7 @@ class Monitoring:
             (SERIES_READ_IOPS, stats["disk_read_iops"], ts),
             (SERIES_WRITE_IOPS, stats["disk_write_iops"], ts),
         ]
-        try:
-            self.core.ingest_batch(samples)
-        except Exception:
-            logger.exception("collector ingest_batch failed")
+        self.ingest(samples)
         self.evaluate_now()
         with self._lock:
             self._latest = {**stats, "collected_at": time.time()}
@@ -227,7 +324,7 @@ class Monitoring:
                 url,
                 data=json.dumps(payload).encode("utf-8"),
                 method="POST",
-                headers={"Content-Type": "application/json", "User-Agent": "promenthus/0.5"},
+                headers={"Content-Type": "application/json", "User-Agent": "promenthus/0.6"},
             )
             with urllib.request.urlopen(req, timeout=3) as res:
                 entry["status"] = res.status
@@ -236,6 +333,11 @@ class Monitoring:
         with self._lock:
             self._deliveries.insert(0, entry)
             del self._deliveries[MAX_DELIVERIES:]
+        if self._store is not None:
+            try:
+                self._store.record_delivery(entry)
+            except Exception:
+                logger.exception("failed to persist webhook delivery")
 
     def host_snapshot(self):
         with self._lock:
@@ -247,8 +349,13 @@ class Monitoring:
         running = self._thread is not None and self._thread.is_alive()
         age = (time.time() - self.last_tick_at) if self.last_tick_at else None
         stale = age is not None and age > max(10.0, self.interval * 4)
-        degraded = (self.enabled and not running) or stale
+        with self._lock:
+            failed = self.persistence_failed
+            failures = self.persistence_failures
+        degraded = (self.enabled and not running) or stale or failed
         return {
+            "persistence_failed": failed,
+            "persistence_failures": failures,
             "collector_enabled": self.enabled,
             "collector_running": running,
             "last_tick_age_seconds": age,
@@ -262,9 +369,12 @@ class Monitoring:
         with self._lock:
             events = list(self._events)
             deliveries = list(self._deliveries)
+            before = len(self.silences)
             silences = {k: v for k, v in self.silences.items() if v > now}
             self.silences = silences
             rules = self.engine.snapshot()
+        if len(silences) != before:
+            self._save_silences()
 
         series_points = {}
         for rule in rules:

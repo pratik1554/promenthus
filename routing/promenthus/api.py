@@ -23,13 +23,14 @@ logger = logging.getLogger("promenthus.api")
 from . import __version__
 from .analysis import percentile
 from .binding import CoreError, REPO_ROOT, load_core
-from .collector import Monitoring
+from .collector import Monitoring, PersistenceError
 from .rules import RULES_PATH, build_rule, dump_rules, rule_to_dict
 from .router import Router
+from .store import ArchivedBucketError, DEFAULT_DB_PATH, Store
 
 UI_DIST = (REPO_ROOT / "ui" / "dist").resolve()
 MAX_BODY_BYTES = 16 * 1024 * 1024
-MAX_QUERY_LIMIT = 256
+MAX_QUERY_LIMIT = 4096
 MAX_SAMPLES_PER_REQUEST = 50_000
 MAX_SERIES_PAGE = 5000
 DEFAULT_SERIES_LIMIT = 500
@@ -64,6 +65,7 @@ CONTENT_TYPES = {
 core = None
 router = None
 monitoring = None
+store = None
 api_token = None
 start_time = time.time()
 _stats = {"samples_ingested": 0, "alerts_routed": 0}
@@ -100,6 +102,11 @@ def _bump(key, amount):
         _stats[key] += amount
 
 
+def _read_counters():
+    with _stats_lock:
+        return dict(_stats)
+
+
 def _error(message, status=400):
     return {"error": message}, status
 
@@ -109,6 +116,7 @@ class Server(ThreadingHTTPServer):
     request_queue_size = 128
     daemon_threads = True
     monitoring = None
+    store = None
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -134,9 +142,20 @@ class Server(ThreadingHTTPServer):
         finally:
             self._sem.release()
 
+    def service_actions(self):
+        super().service_actions()
+        if self.monitoring is not None and not self.monitoring.enabled:
+            self.monitoring.maintenance()
+
     def server_close(self):
         if self.monitoring is not None:
             self.monitoring.stop()
+        if self.store is not None:
+            try:
+                self.store.save_meta("stats", _read_counters())
+            except Exception:
+                pass
+            self.store.close()
         super().server_close()
 
 
@@ -313,6 +332,8 @@ class Handler(BaseHTTPRequestHandler):
                     "collector_running": h["collector_running"],
                     "last_tick_age_seconds": h["last_tick_age_seconds"],
                     "last_error": h["last_error"],
+                    "persistence_failed": h["persistence_failed"],
+                    "persistence_failures": h["persistence_failures"],
                 }
             )
             if h["degraded"]:
@@ -326,6 +347,7 @@ class Handler(BaseHTTPRequestHandler):
             {
                 "series_count": core.series_count(),
                 "samples_ingested": counters["samples_ingested"],
+                "counts_host_samples": True,
                 "alerts_routed": counters["alerts_routed"],
                 "uptime_seconds": time.time() - start_time,
                 "core_version": core.version(),
@@ -411,6 +433,9 @@ class Handler(BaseHTTPRequestHandler):
         if not name:
             self._send_json(*_error("missing name parameter"))
             return
+        if "hours" in query or "since" in query:
+            self._get_query_range(name, query)
+            return
         try:
             limit = int(query.get("limit", [str(MAX_QUERY_LIMIT)])[0])
             if limit <= 0:
@@ -423,6 +448,41 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(*_error(f"series '{name}' not found", 404))
         else:
             self._send_json({"name": name, "points": points})
+
+    def _get_query_range(self, name, query):
+        now = time.time()
+        if store is None:
+            self._send_json(*_error("persistence store not available", 503))
+            return
+        try:
+            max_points = int(query.get("max_points", ["240"])[0])
+            if max_points < 10 or max_points > 2000:
+                raise ValueError
+        except ValueError:
+            self._send_json(*_error("max_points must be an integer between 10 and 2000"))
+            return
+        try:
+            if "hours" in query:
+                hours = float(query["hours"][0])
+                if not math.isfinite(hours) or hours <= 0 or hours > 720:
+                    raise ValueError
+                until_ts = now
+                since_ts = now - hours * 3600
+            else:
+                since_ts = float(query["since"][0])
+                if not math.isfinite(since_ts) or since_ts < 0 or since_ts >= now:
+                    raise ValueError
+                until_ts = now
+        except (ValueError, KeyError):
+            self._send_json(*_error("hours must be in (0, 720] or since a unix timestamp in (0, now)"))
+            return
+        points, source = store.range_query(name, since_ts, until_ts, max_points)
+        if not points and core.query_last(name) is None:
+            self._send_json(*_error(f"series '{name}' not found", 404))
+            return
+        self._send_json(
+            {"name": name, "points": points, "source": source, "count": len(points)}
+        )
 
     def _get_metrics(self):
         now = time.time()
@@ -550,11 +610,16 @@ class Handler(BaseHTTPRequestHandler):
                 return
             samples.append((name, fvalue, ts))
         try:
-            ingested = core.ingest_batch(samples)
+            ingested = monitoring.ingest(samples)
+        except ArchivedBucketError as exc:
+            self._send_json(*_error(str(exc), 409))
+            return
+        except PersistenceError as exc:
+            self._send_json(*_error(str(exc), 503))
+            return
         except CoreError as exc:
             self._send_json(*_error(str(exc), 507))
             return
-        _bump("samples_ingested", ingested)
         if monitoring is not None:
             try:
                 monitoring.evaluate_now()
@@ -761,15 +826,35 @@ def _io_burner(seconds, intensity):
             _sim_active["io"] = False
 
 
-def create_server(host="127.0.0.1", port=8300, interval=2.0, collector=True, token=None):
-    global core, router, monitoring, api_token
+def create_server(host="127.0.0.1", port=8300, interval=2.0, collector=True, token=None, db_path=None):
+    global core, router, monitoring, api_token, store
     if core is None:
         core = load_core()
     if router is None:
         router = Router.from_config()
     api_token = token
+    resolved_db = db_path or os.environ.get("PROMENTHUS_DB_PATH") or str(DEFAULT_DB_PATH)
+    store = Store(resolved_db)
+    try:
+        store.restore_series(core)
+    except Exception:
+        logger.exception("restoring series from SQLite failed")
+    saved_stats = store.load_meta("stats") or {}
+    if isinstance(saved_stats, dict) and saved_stats:
+        with _stats_lock:
+            for key in ("samples_ingested", "alerts_routed"):
+                if isinstance(saved_stats.get(key), (int, float)):
+                    _stats[key] = int(saved_stats[key])
     server = Server((host, port), Handler)
-    monitoring = Monitoring(core, router, interval=interval, stats_bump=lambda key: _bump(key, 1))
+    server.store = store
+    monitoring = Monitoring(
+        core,
+        router,
+        interval=interval,
+        stats_bump=_bump,
+        store=store,
+        stats_provider=_read_counters,
+    )
     server.monitoring = monitoring
     if collector:
         monitoring.start()
@@ -783,13 +868,19 @@ def main(argv=None):
     parser.add_argument("--interval", type=float, default=2.0, help="host collector interval in seconds")
     parser.add_argument("--no-collector", action="store_true", help="disable the host collector")
     parser.add_argument("--token", default=os.environ.get("PROMENTHUS_TOKEN"), help="API token (or PROMENTHUS_TOKEN)")
+    parser.add_argument("--db-path", default=os.environ.get("PROMENTHUS_DB_PATH"), help="SQLite database path")
     args = parser.parse_args(argv)
 
     if args.host not in ("127.0.0.1", "localhost", "::1") and not args.token:
         print("WARNING: binding to a non-loopback address without --token exposes the API to the network")
 
     server = create_server(
-        args.host, args.port, interval=args.interval, collector=not args.no_collector, token=args.token
+        args.host,
+        args.port,
+        interval=args.interval,
+        collector=not args.no_collector,
+        token=args.token,
+        db_path=args.db_path,
     )
     print(f"promenthus api listening on http://{args.host}:{server.server_address[1]}")
     print(f"core: {core.version()}")

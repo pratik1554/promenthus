@@ -1,6 +1,6 @@
 [project]
 name = "promenthus"
-version = "0.5.1"
+version = "0.6.0"
 description = "Promenthus routing layer: alert routing and HTTP API"
 requires-python = ">=3.11"
 

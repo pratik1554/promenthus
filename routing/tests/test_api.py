@@ -16,7 +16,7 @@ from promenthus.binding import REPO_ROOT
 class ApiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = api.create_server("127.0.0.1", 0)
+        cls.server = api.create_server("127.0.0.1", 0, db_path=":memory:")
         cls.port = cls.server.server_address[1]
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -95,13 +95,13 @@ class ApiTest(unittest.TestCase):
 
     def test_query_limit_capped_at_ring_size(self):
         name = "test.ring.cap"
-        batch = [{"name": name, "value": i, "ts": i} for i in range(300)]
+        batch = [{"name": name, "value": i, "ts": i} for i in range(4300)]
         self.request("/api/samples", "POST", batch)
-        status, body = self.request(f"/api/query?name={name}&limit=1000")
+        status, body = self.request(f"/api/query?name={name}&limit=10000")
         self.assertEqual(status, 200)
-        self.assertEqual(len(body["points"]), 256)
-        self.assertEqual(body["points"][0]["value"], 44.0)
-        self.assertEqual(body["points"][-1]["value"], 299.0)
+        self.assertEqual(len(body["points"]), 4096)
+        self.assertEqual(body["points"][0]["value"], 204.0)
+        self.assertEqual(body["points"][-1]["value"], 4299.0)
 
     def test_dynamic_series_growth_beyond_initial_capacity(self):
         samples = [{"name": f"test.grow.{i}", "value": i, "ts": i} for i in range(600)]
@@ -154,6 +154,7 @@ class ApiTest(unittest.TestCase):
         ):
             self.assertIn(key, body)
         self.assertGreaterEqual(body["series_count"], 1)
+        self.assertIs(body["counts_host_samples"], True)
         self.assertGreaterEqual(body["samples_ingested"], 1)
         self.assertGreaterEqual(body["alerts_routed"], 1)
         self.assertTrue(body["core_version"].startswith("promenthus-core"))
@@ -658,6 +659,8 @@ class ApiTest(unittest.TestCase):
         ]
         status, _ = self.request("/api/samples", "POST", batch)
         self.assertEqual(status, 200)
+        status, last = self.request("/api/last?name=test.order")
+        self.assertEqual((status, last["ts"], last["value"]), (200, 300, 3))
         status, body = self.request("/api/query?name=test.order&limit=10")
         self.assertEqual(status, 200)
         points = body["points"]

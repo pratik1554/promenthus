@@ -35,6 +35,7 @@ export interface Point {
 export interface Stats {
   series_count: number;
   samples_ingested: number;
+  counts_host_samples?: boolean;
   alerts_routed: number;
   uptime_seconds: number;
   core_version: string;
@@ -241,6 +242,10 @@ export const api = {
   query: (name: string, limit = 32) =>
     request<{ name: string; points: Point[] }>(
       `/api/query?name=${encodeURIComponent(name)}&limit=${limit}`,
+    ),
+  queryRange: (name: string, hours: number, maxPoints = 240) =>
+    request<{ name: string; points: Point[]; source: string; count: number }>(
+      `/api/query?name=${encodeURIComponent(name)}&hours=${hours}&max_points=${maxPoints}`,
     ),
   receivers: () => request<{ receivers: Receiver[] }>("/api/receivers"),
   ingest: (samples: SampleInput[]) =>
