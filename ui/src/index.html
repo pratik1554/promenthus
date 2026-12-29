@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Promenthus — Monitoring</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">P</div>
+        <div>
+          <span class="brand-name">Promenthus</span>
+          <span class="brand-sub">Monitoring</span>
+        </div>
+      </div>
+      <nav class="nav" id="nav" aria-label="Primary"></nav>
+      <div class="sidebar-footer" id="sidebar-footer">v0.4.0</div>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-titles">
+          <h1 id="page-title">Host</h1>
+          <p id="page-subtitle"></p>
+        </div>
+        <div class="topbar-actions">
+          <select id="refresh-interval" aria-label="Auto-refresh interval">
+            <option value="2000" selected>Refresh: 2s</option>
+            <option value="5000">Refresh: 5s</option>
+            <option value="15000">Refresh: 15s</option>
+            <option value="60000">Refresh: 60s</option>
+            <option value="0">Auto-refresh off</option>
+          </select>
+          <button class="icon-btn" id="refresh-now" type="button" aria-label="Refresh now" title="Refresh now"></button>
+          <span id="conn-pill" class="pill pill-ok"><span class="dot"></span>Live</span>
+        </div>
+      </header>
+      <main class="content" id="view"></main>
+    </div>
+  </div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

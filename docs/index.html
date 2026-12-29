@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Promenthus — Documentation</title>
+<style>
+  :root {
+    --bg: #0a0f1c;
+    --surface: #111829;
+    --surface-2: #172035;
+    --surface-3: #1d2842;
+    --border: rgba(148, 163, 200, 0.14);
+    --border-strong: rgba(148, 163, 200, 0.26);
+    --text: #e7ecf6;
+    --text-muted: #8f9bb4;
+    --text-faint: #68738e;
+    --accent: #5b8cff;
+    --accent-soft: rgba(91, 140, 255, 0.14);
+    --cyan: #38bdf8;
+    --emerald: #34d399;
+    --violet: #a78bfa;
+    --rose: #fb7185;
+    --amber: #fbbf24;
+    --radius: 12px;
+    --font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1100px 520px at 85% -10%, rgba(91, 140, 255, 0.1), transparent 60%),
+      radial-gradient(900px 480px at -10% 110%, rgba(56, 189, 248, 0.07), transparent 60%),
+      var(--bg);
+    background-attachment: fixed;
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 14.5px;
+    line-height: 1.6;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: 100vh; }
+  nav.side {
+    position: sticky; top: 0; height: 100vh; overflow: auto;
+    padding: 22px 16px; border-right: 1px solid var(--border);
+    background: rgba(15, 22, 40, 0.66); backdrop-filter: blur(10px);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 20px; }
+  .brand-mark {
+    width: 34px; height: 34px; border-radius: 10px; flex: none;
+    background: linear-gradient(135deg, #5b8cff, #38bdf8);
+    display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 17px;
+    box-shadow: 0 4px 16px -4px rgba(91, 140, 255, 0.65);
+  }
+  .brand-name { font-weight: 650; font-size: 15px; display: block; }
+  .brand-sub { font-size: 10.5px; color: var(--text-faint); text-transform: uppercase; letter-spacing: 1.4px; }
+  nav.side a.nav-link {
+    display: block; padding: 8px 12px; margin-bottom: 3px; border-radius: 8px;
+    color: var(--text-muted); font-weight: 550; font-size: 13.5px;
+    border-left: 2px solid transparent;
+  }
+  nav.side a.nav-link:hover { background: var(--surface-2); color: var(--text); text-decoration: none; }
+  .side-foot { margin-top: 26px; padding: 8px; font-size: 11px; color: var(--text-faint); }
+  main { padding: 34px 40px 80px; max-width: 1080px; width: 100%; }
+  section { margin-bottom: 52px; scroll-margin-top: 20px; }
+  h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: -0.4px; }
+  h2 {
+    font-size: 13px; text-transform: uppercase; letter-spacing: 1.4px; font-weight: 700;
+    color: var(--text-muted); margin: 0 0 16px; padding-bottom: 8px; border-bottom: 1px solid var(--border);
+  }
+  h3 { font-size: 16px; margin: 22px 0 8px; }
+  p.lead { color: var(--text-muted); font-size: 15.5px; max-width: 760px; }
+  .badges { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 0; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 999px;
+    font-size: 12px; font-weight: 650;
+  }
+  .b-blue { background: var(--accent-soft); color: #9cb8ff; }
+  .b-cyan { background: rgba(56, 189, 248, 0.14); color: var(--cyan); }
+  .b-green { background: rgba(52, 211, 153, 0.14); color: var(--emerald); }
+  .b-violet { background: rgba(167, 139, 250, 0.14); color: var(--violet); }
+  .card {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.018), transparent 42%), var(--surface);
+    border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: 0 1px 2px rgba(2, 6, 16, 0.4), 0 10px 28px -14px rgba(2, 6, 16, 0.55);
+    padding: 18px 20px;
+  }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
+  .kpi-value { font-size: 26px; font-weight: 700; letter-spacing: -0.5px; }
+  .kpi-label { font-size: 12px; color: var(--text-muted); font-weight: 550; }
+  .muted { color: var(--text-muted); }
+  .faint { color: var(--text-faint); font-size: 12px; }
+  figure { margin: 0 0 14px; }
+  figure img, figure object {
+    width: 100%; height: auto; display: block; border-radius: var(--radius);
+    border: 1px solid var(--border); box-shadow: 0 10px 28px -14px rgba(2, 6, 16, 0.55);
+  }
+  figcaption { margin-top: 8px; font-size: 12.5px; color: var(--text-muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th {
+    text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px;
+    color: var(--text-faint); padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap;
+  }
+  td { padding: 9px 10px; border-bottom: 1px solid rgba(148, 163, 200, 0.08); vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  code { font-family: var(--mono); font-size: 12.3px; color: #c7d4f5; background: var(--surface-3); padding: 2px 6px; border-radius: 5px; border: 1px solid var(--border); }
+  pre {
+    margin: 10px 0; padding: 14px 16px; background: #0b1120; border: 1px solid var(--border);
+    border-radius: 10px; overflow-x: auto; font-family: var(--mono); font-size: 12.5px; line-height: 1.55;
+    color: #c7d4f5;
+  }
+  pre code { background: none; border: none; padding: 0; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+  .shot { background: var(--surface); }
+  ul.clean { padding-left: 18px; margin: 8px 0; }
+  ul.clean li { margin-bottom: 6px; }
+  .note { border-left: 3px solid var(--accent); padding: 10px 14px; background: var(--accent-soft); border-radius: 0 8px 8px 0; font-size: 13px; }
+  .pill-list { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { display: inline-block; font-family: var(--mono); font-size: 11.5px; padding: 2px 8px; border-radius: 6px; background: var(--surface-3); border: 1px solid var(--border); color: #b8c6e8; }
+  footer.page { margin-top: 30px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--text-faint); font-size: 12px; }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    nav.side { position: static; height: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 12px 14px; border-right: none; border-bottom: 1px solid var(--border); }
+    .brand { padding: 0 8px 0 0; }
+    nav.side a.nav-link { display: inline-block; margin: 0; border-left: none; }
+    .side-foot { display: none; }
+    main { padding: 22px 18px 60px; }
+    .grid-2 { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav class="side" aria-label="Documentation">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">P</div>
+      <div>
+        <span class="brand-name">Promenthus</span>
+        <span class="brand-sub">Documentation</span>
+      </div>
+    </div>
+    <a class="nav-link" href="#overview">Overview</a>
+    <a class="nav-link" href="#architecture">Architecture</a>
+    <a class="nav-link" href="#alerting">Alerting pipeline</a>
+    <a class="nav-link" href="#screenshots">Screenshots</a>
+    <a class="nav-link" href="#telemetry">Host telemetry</a>
+    <a class="nav-link" href="#rules">Alert rules</a>
+    <a class="nav-link" href="#api">API reference</a>
+    <a class="nav-link" href="#security">Security</a>
+    <a class="nav-link" href="#testing">Build &amp; tests</a>
+    <a class="nav-link" href="#roadmap">Roadmap</a>
+    <div class="side-foot">promenthus-core 0.5.0 · API v0.5.0</div>
+  </nav>
+
+  <main>
+    <section id="overview">
+      <h1>Promenthus</h1>
+      <p class="lead">
+        A monitoring platform in three layers: a native <strong>C core engine</strong>, a <strong>Python routing/alerting layer</strong>
+        (stdlib only), and a <strong>TypeScript dashboard</strong> (tsc only, no framework). It samples this machine in real time —
+        CPU, memory, disk I/O, disk space — stores it as time series, forecasts when limits will be reached, and fires alerts
+        that route to receivers and webhooks.
+      </p>
+      <div class="badges">
+        <span class="badge b-blue">C99 core · &lt;4 KB max per series</span>
+        <span class="badge b-cyan">Python 3.11+ · stdlib-only</span>
+        <span class="badge b-violet">TypeScript UI · zero deps</span>
+        <span class="badge b-green">60 automated tests</span>
+      </div>
+      <div class="grid-3" style="margin-top: 22px;">
+        <div class="card">
+          <div class="kpi-label">CORE</div>
+          <div class="kpi-value">promenthus-core.dll</div>
+          <p class="muted" style="margin: 6px 0 0; font-size: 13px;">FNV-1a hash table (100k series), lazy ring buffers 16 → 256 points, RW locks, batch ingest, Win32 host + process samplers.</p>
+        </div>
+        <div class="card">
+          <div class="kpi-label">ROUTING</div>
+          <div class="kpi-value">2 s collector tick</div>
+          <p class="muted" style="margin: 6px 0 0; font-size: 13px;">Rule engine with pending/firing/resolved states, forecasting, anomalies, silences, webhook delivery, Prometheus <code>/metrics</code>.</p>
+        </div>
+        <div class="card">
+          <div class="kpi-label">UI</div>
+          <div class="kpi-value">4 live views</div>
+          <p class="muted" style="margin: 6px 0 0; font-size: 13px;">Host gauges with threshold markers, Overview KPIs, Metrics explorer with sparklines, Alerts with rule editor — plus chart modal.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <h2>Architecture</h2>
+      <figure>
+        <img src="diagrams/architecture.svg" alt="Promenthus system architecture diagram: TypeScript UI, Python routing/API, C core DLL and Win32 APIs" />
+        <figcaption>Three layers communicating over two boundaries: HTTP/1.1 JSON between the browser and the API, ctypes FFI between Python and the C core.</figcaption>
+      </figure>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Repository layout</h3>
+<pre><code>promenthus/
+├── core/
+│   ├── include/promenthus.h     C ABI
+│   └── src/core.c, collector.c  engine + Win32 samplers
+├── routing/
+│   ├── promenthus/              api, collector, rules,
+│   │                            analysis, router, binding
+│   ├── rules.json               alert rules (+runbooks)
+│   ├── receivers.json           receivers (+webhooks)
+│   └── tests/                   60 unittest tests
+├── ui/src/                      main.ts, views/, styles.css
+├── scripts/build.ps1, dev.ps1
+├── docs/                        this site + diagrams +
+│                                screenshots
+└── CMakeLists.txt</code></pre>
+        </div>
+        <div class="card">
+          <h3>Design principles</h3>
+          <ul class="clean">
+            <li><strong>Zero runtime dependencies</strong> — C links only OS libraries, Python is stdlib-only, UI needs no framework.</li>
+            <li><strong>Hot path in C</strong> — storage, lookups, sampling and delta maths happen natively under RW locks.</li>
+            <li><strong>Batch across the FFI boundary</strong> — one ctypes call per HTTP request or collector tick.</li>
+            <li><strong>Defensive by default</strong> — strict validation, bounded inputs, same-origin enforcement, capacity caps.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="alerting">
+      <h2>Alerting &amp; forecasting pipeline</h2>
+      <figure>
+        <img src="diagrams/alert-flow.svg" alt="Pipeline diagram: Collect, Evaluate, Route, Notify, Record with rule state machine, silences and analysis" />
+        <figcaption>Every 2 s tick: sample → evaluate → route → notify → record. Silences suppress routing while state keeps tracking.</figcaption>
+      </figure>
+    </section>
+
+    <section id="screenshots">
+      <h2>Screenshots</h2>
+      <div class="grid-2">
+        <figure class="card shot">
+          <img src="screenshots/host.png" alt="Host view with CPU, memory and disk gauges, alerts strip, disk I/O tiles, top processes and simulate load" />
+          <figcaption>Host — live gauges with threshold markers, Disk I/O sparklines, Top processes, Simulate load.</figcaption>
+        </figure>
+        <figure class="card shot">
+          <img src="screenshots/alerts.png" alt="Alerts view with resource limits table, rule actions, alert events and routing history" />
+          <figcaption>Alerts — rules CRUD with runbooks and mute, alert events, webhook deliveries.</figcaption>
+        </figure>
+        <figure class="card shot">
+          <img src="screenshots/metrics.png" alt="Metrics view with searchable series table, sparklines and ingest form" />
+          <figcaption>Metrics — search, sort, paginate, ingest; click a sparkline for the chart explorer.</figcaption>
+        </figure>
+        <figure class="card shot">
+          <img src="screenshots/overview.png" alt="Overview view with KPI cards, system status and recent series" />
+          <figcaption>Overview — KPI counters, system status, recent series.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="telemetry">
+      <h2>Host telemetry</h2>
+      <p class="muted">A background collector (default every 2 s, configurable with <code>--interval</code>) samples the machine through the C core and ingests these series:</p>
+      <div class="card" style="padding: 8px 14px;">
+        <table>
+          <thead><tr><th>Series</th><th>Meaning</th><th>Source</th></tr></thead>
+          <tbody>
+            <tr><td><code>host.cpu.usage</code></td><td>CPU utilization %</td><td>GetSystemTimes deltas</td></tr>
+            <tr><td><code>host.mem.usage</code></td><td>Physical memory used %</td><td>GlobalMemoryStatusEx</td></tr>
+            <tr><td><code>host.disk.usage</code></td><td>C: drive space used %</td><td>GetDiskFreeSpaceEx</td></tr>
+            <tr><td><code>host.disk.read.bps</code> / <code>write.bps</code></td><td>Disk throughput bytes/s</td><td>PDH PhysicalDisk counters</td></tr>
+            <tr><td><code>host.disk.read.iops</code> / <code>write.iops</code></td><td>Disk operations per second</td><td>PDH PhysicalDisk counters</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted" style="margin-top: 12px;">Top processes: <code>GET /api/processes?limit=10&amp;sort=cpu|memory</code> — CPU from GetProcessTimes deltas normalised by core count, memory from PSAPI working set.</p>
+    </section>
+
+    <section id="rules">
+      <h2>Alert rules</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>States</h3>
+          <p><code>ok → pending</code> when the condition holds · <code>pending → firing</code> once held for <code>for_seconds</code> · <code>firing → ok</code> on recovery, emitting a <em>resolved</em> event.</p>
+          <h3>Default rules</h3>
+          <table>
+            <thead><tr><th>Rule</th><th>Condition</th><th>Severity</th></tr></thead>
+            <tbody>
+              <tr><td>HostCpuWarning / Critical</td><td><code>host.cpu.usage ≥ 80 / 95</code></td><td>warning / critical</td></tr>
+              <tr><td>HostMemoryWarning / Critical</td><td><code>host.mem.usage ≥ 80 / 95</code></td><td>warning / critical</td></tr>
+              <tr><td>HostDiskWarning / Critical</td><td><code>host.disk.usage ≥ 85 / 95</code></td><td>warning / critical</td></tr>
+            </tbody>
+          </table>
+          <p class="faint" style="margin-top: 8px;">Each held 5 s · summary + runbook text · editable via UI or API · persisted to rules.json with hot reload.</p>
+        </div>
+        <div class="card">
+          <h3>Lifecycle features</h3>
+          <ul class="clean">
+            <li><strong>Forecast</strong> — least-squares fit over the ring gives <code>eta_seconds</code> to each threshold; Forecast banners appear under 1 h.</li>
+            <li><strong>Anomalies</strong> — series deviating ≥ 3σ from their recent mean are flagged in <code>/api/alerts/active</code>.</li>
+            <li><strong>Silences</strong> — mute a rule 1–1440 minutes; state is tracked, nothing routes or toasts.</li>
+            <li><strong>Webhooks</strong> — receivers may define <code>"webhook": "http://..."</code>; firing alerts POST a JSON payload (3 s timeout, delivery log).</li>
+            <li><strong>Suggestions</strong> — <code>GET /api/suggest?percentile=95</code> fills thresholds from history.</li>
+            <li><strong>Load simulator</strong> — bounded CPU / I/O bursts (<code>POST /api/simulate</code>) to watch thresholds fire live.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="api">
+      <h2>API reference</h2>
+      <div class="card" style="padding: 8px 14px;">
+        <table>
+          <thead><tr><th>Endpoint</th><th>Description</th></tr></thead>
+          <tbody>
+            <tr><td><code>GET /api/health</code></td><td>API health check</td></tr>
+            <tr><td><code>GET /api/version</code></td><td>Python API + C core version strings</td></tr>
+            <tr><td><code>GET /api/stats</code></td><td>Series count, samples ingested, alerts routed, uptime, versions</td></tr>
+            <tr><td><code>GET /api/host</code></td><td>Latest host snapshot (CPU, memory, disk I/O, disk space) + collector state</td></tr>
+            <tr><td><code>GET /api/alerts/active</code></td><td>Rules with live value/state, eta_seconds, silences; events; deliveries; anomalies</td></tr>
+            <tr><td><code>GET /api/processes?limit=&amp;sort=</code></td><td>Top processes by CPU or memory</td></tr>
+            <tr><td><code>GET /api/suggest?series=&amp;percentile=</code></td><td>Percentile of a series' ring (threshold suggestion)</td></tr>
+            <tr><td><code>GET/POST /api/silences</code> · <code>DELETE /api/silences/&lt;rule&gt;</code></td><td>List / create / clear rule silences</td></tr>
+            <tr><td><code>POST /api/rules</code> · <code>PUT/DELETE /api/rules/&lt;name&gt;</code></td><td>Rule CRUD (persisted, hot-reloaded)</td></tr>
+            <tr><td><code>POST /api/simulate</code></td><td>Bounded CPU / disk-I/O load bursts for demos</td></tr>
+            <tr><td><code>GET /api/series?offset=&amp;limit=&amp;q=</code></td><td>Paginated series list with last value + timestamp</td></tr>
+            <tr><td><code>GET /api/last?name=&lt;series&gt;</code></td><td>Most recent sample (value + ts) of a series</td></tr>
+            <tr><td><code>GET /api/query?name=&lt;series&gt;&amp;limit=&lt;n&gt;</code></td><td>Up to n recent points (max 256), oldest first</td></tr>
+            <tr><td><code>POST /api/samples</code></td><td>Ingest one sample or a list (max 50,000 / request, body ≤ 16 MB)</td></tr>
+            <tr><td><code>POST /api/alerts</code></td><td>Route alert(s) to receivers by label matchers</td></tr>
+            <tr><td><code>GET /api/receivers</code></td><td>List configured receivers</td></tr>
+            <tr><td><code>GET /metrics</code></td><td>Prometheus text exposition of all series + counters</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>Examples</h3>
+      <div class="grid-2">
+<pre><code># ingest a batch of samples
+curl -X POST http://127.0.0.1:8300/api/samples \
+  -H "Content-Type: application/json" \
+  -d '[{"name":"app.latency","value":42.5,"ts":1798540000}]'
+
+# query the last 10 points
+curl "http://127.0.0.1:8300/api/query?name=host.cpu.usage&limit=10"</code></pre>
+<pre><code># run a 30 s CPU burst (demo)
+curl -X POST http://127.0.0.1:8300/api/simulate \
+  -H "Content-Type: application/json" \
+  -d '{"kind":"cpu","seconds":30}'
+
+# mute a rule for 15 minutes
+curl -X POST http://127.0.0.1:8300/api/silences \
+  -H "Content-Type: application/json" \
+  -d '{"rule":"HostCpuWarning","minutes":15}'</code></pre>
+      </div>
+    </section>
+
+    <section id="security">
+      <h2>Security</h2>
+      <div class="card">
+        <ul class="clean">
+          <li><strong>Same-origin / CSRF</strong> — POST &amp; PUT require <code>Content-Type: application/json</code> (415 otherwise) and a matching localhost <code>Origin</code> (403 otherwise).</li>
+          <li><strong>Strict sample validation</strong> — finite numbers only (NaN/Infinity rejected), <code>ts</code> within <code>[0, now + 1 day]</code>, names matching <code>[A-Za-z_:][A-Za-z0-9_.:-]{0,127}</code>.</li>
+          <li><strong>HTTP/1.1 integrity</strong> — duplicate/invalid Content-Length rejected, pre-body rejections close the connection (no keep-alive desync), 15 s socket timeout, 64-thread cap (503 beyond).</li>
+          <li><strong>Response hardening</strong> — CSP <code>default-src 'self'</code>, <code>X-Content-Type-Options: nosniff</code>, <code>X-Frame-Options: DENY</code>, generic <code>Server</code> header.</li>
+          <li><strong>Capacity</strong> — 100k series cap, lazy ring growth, body ≤ 16 MB, 50k samples per request.</li>
+          <li><strong>Auth</strong> — optional token (<code>--token</code> or <code>PROMENTHUS_TOKEN</code>, header <code>X-Promenthus-Token</code>); warning when binding non-loopback without a token.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="testing">
+      <h2>Build &amp; tests</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Prerequisites (Windows)</h3>
+          <p class="pill-list">
+            <span class="chip">winget install LLVM.LLVM</span>
+            <span class="chip">winget install Kitware.CMake</span>
+            <span class="chip">winget install Ninja-build.Ninja</span>
+            <span class="chip">Python 3.11+</span>
+            <span class="chip">Node.js</span>
+          </p>
+        </div>
+        <div class="card">
+          <h3>Commands</h3>
+<pre><code>.\scripts\build.ps1     # build core DLL + UI
+.\scripts\dev.ps1       # build + start API on :8300
+
+cd routing
+python -m unittest discover -s tests -t . -v</code></pre>
+        </div>
+      </div>
+      <p class="faint" style="margin-top: 10px;">60 tests cover storage, API, validation, security hardening, rules CRUD, silences, webhooks, analysis and collector behaviour.</p>
+    </section>
+
+    <section id="roadmap">
+      <h2>Roadmap</h2>
+      <div class="card">
+        <ul class="clean">
+          <li><strong>Tiered retention &amp; downsampling</strong> — raw ring → 1-min aggregates (24 h) → hourly aggregates (30 days).</li>
+          <li><strong>Persistence / WAL</strong> — survive restarts, crash recovery, CSV/JSON export.</li>
+          <li><strong>External scrape targets</strong> — pull <code>/metrics</code> from other services into the same engine.</li>
+          <li><strong>SLOs &amp; error budgets</strong> — availability windows and burn-rate alerts.</li>
+          <li><strong>Realtime push</strong> — Server-Sent Events replacing 2 s polling.</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer class="page">
+      Promenthus v0.5.0 — generated documentation · open <code>docs/index.html</code> in any browser (no server required) · Licensed under the <a href="../LICENSE">Apache License 2.0</a>.
+    </footer>
+  </main>
+</div>
+</body>
+</html>

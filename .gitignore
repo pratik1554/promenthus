@@ -1,0 +1,9 @@
+build/
+ui/dist/
+ui/node_modules/
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+*.tmp
+.env

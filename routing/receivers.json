@@ -1,0 +1,4 @@
+[
+  { "name": "default", "matchers": {}, "webhook": "" },
+  { "name": "critical-pages", "matchers": { "severity": "critical" }, "webhook": "" }
+]

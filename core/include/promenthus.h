@@ -1,0 +1,105 @@
+#ifndef PROMENTHUS_H
+#define PROMENTHUS_H
+
+#ifdef _WIN32
+#ifdef PROMENTHUS_BUILD
+#define PROM_API __declspec(dllexport)
+#else
+#define PROM_API __declspec(dllimport)
+#endif
+#else
+#define PROM_API __attribute__((visibility("default")))
+#endif
+
+#define PROMENTHUS_MAX_NAME 128
+#define PROMENTHUS_POINTS_PER_SERIES 256
+
+/*
+ * Return codes used across the API:
+ *    0  success
+ *   -1  invalid argument (including names longer than PROMENTHUS_MAX_NAME - 1)
+ *   -2  allocation failure / series capacity exhausted
+ *   -3  series not found (or index out of range)
+ *   -4  host telemetry unavailable (unsupported platform or collection failure)
+ */
+
+typedef struct {
+    double value;
+    long long ts;
+} promenthus_point_t;
+
+typedef struct {
+    char name[64];
+    unsigned int pid;
+    double cpu_percent;
+    unsigned long long mem_bytes;
+} promenthus_process_info_t;
+
+typedef struct {
+    double cpu_percent;
+    unsigned long long mem_total_bytes;
+    unsigned long long mem_used_bytes;
+    double mem_percent;
+    double disk_read_bps;
+    double disk_write_bps;
+    double disk_read_iops;
+    double disk_write_iops;
+    unsigned long long disk_total_bytes;
+    unsigned long long disk_used_bytes;
+    double disk_percent;
+    long long sampled_at;
+} promenthus_host_stats_t;
+
+typedef struct {
+    const char* name;
+    double value;
+    long long ts;
+} promenthus_sample_in_t;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+PROM_API const char* promenthus_version(void);
+
+/* Append a sample to the named series, creating it if needed. */
+PROM_API int promenthus_ingest_sample(const char* name, double value, long long ts);
+
+/*
+ * Append a batch of samples. Names are validated before any write, so a batch
+ * with an invalid entry (-1) is rejected without side effects.
+ */
+PROM_API int promenthus_ingest_batch(const promenthus_sample_in_t* samples, int count);
+
+/* Get the most recent sample of a series. Either output pointer may be NULL. */
+PROM_API int promenthus_query_last(const char* name, double* value_out, long long* ts_out);
+
+/*
+ * Copy up to max_points samples, oldest first, into out.
+ * Returns the number of points copied (>= 0), or a negative error code.
+ */
+PROM_API int promenthus_query_range(const char* name, promenthus_point_t* out, int max_points);
+
+PROM_API int promenthus_series_count(void);
+
+/* Copy the name of the series at index into out (NUL-terminated, truncated to out_len - 1). */
+PROM_API int promenthus_series_name(int index, char* out, int out_len);
+
+/*
+ * Sample host resource usage (CPU, memory, disk I/O, disk space).
+ * Rate-based fields are computed from deltas, so call this on a fixed interval;
+ * the first call reports 0 for rates.
+ */
+PROM_API int promenthus_host_stats(promenthus_host_stats_t* out);
+
+/*
+ * Snapshot running processes sorted by CPU% descending (first call reports 0 CPU).
+ * Returns the number of entries written (<= max_count), or a negative error code.
+ */
+PROM_API int promenthus_top_processes(promenthus_process_info_t* out, int max_count);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

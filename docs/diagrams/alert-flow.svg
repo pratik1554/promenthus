@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 620" width="1240" height="620" font-family="Segoe UI, system-ui, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#5b8cff"/>
+    </marker>
+    <marker id="arrg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#34d399"/>
+    </marker>
+    <marker id="arrd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#8f9bb4"/>
+    </marker>
+  </defs>
+  <style>
+    .card { fill: #111829; stroke: #2a3757; stroke-width: 1.5; }
+    .item { fill: #172035; stroke: #232e47; stroke-width: 1; }
+    .stage-num { fill: #5b8cff; font-size: 12px; font-weight: 700; }
+    .stage-title { fill: #e7ecf6; font-size: 15px; font-weight: 700; }
+    .t { fill: #b9c3d9; font-size: 11.5px; }
+    .s { fill: #68738e; font-size: 11.5px; }
+    .edge { font-size: 10px; fill: #9fb0d8; }
+    .h { fill: #8f9bb4; font-size: 12px; font-weight: 700; letter-spacing: 1.6px; }
+  </style>
+
+  <rect width="1240" height="620" fill="#0a0f1c"/>
+  <text x="40" y="46" font-size="26" font-weight="700" fill="#e7ecf6">Alerting &amp; Forecasting Pipeline</text>
+  <text x="40" y="70" font-size="13.5" fill="#8f9bb4">Every 2 s: sample → evaluate → route → notify → record</text>
+
+  <!-- Stage 1 -->
+  <rect class="card" x="40" y="110" width="190" height="130" rx="12"/>
+  <text class="stage-num" x="58" y="136">01</text>
+  <text class="stage-title" x="84" y="137">Collect</text>
+  <text class="t" x="58" y="164">host_stats() every 2 s</text>
+  <text class="t" x="58" y="184">ingest_batch → C core</text>
+  <text class="t" x="58" y="204">host.* time series</text>
+
+  <!-- Stage 2 -->
+  <rect class="card" x="280" y="110" width="190" height="130" rx="12"/>
+  <text class="stage-num" x="298" y="136">02</text>
+  <text class="stage-title" x="324" y="137">Evaluate</text>
+  <text class="t" x="298" y="164">value vs threshold</text>
+  <text class="t" x="298" y="184">hold for for_seconds</text>
+  <text class="t" x="298" y="204">ok → pending → firing</text>
+
+  <!-- Stage 3 -->
+  <rect class="card" x="520" y="110" width="190" height="130" rx="12"/>
+  <text class="stage-num" x="538" y="136">03</text>
+  <text class="stage-title" x="564" y="137">Route</text>
+  <text class="t" x="538" y="164">label matchers</text>
+  <text class="t" x="538" y="184">receivers.json</text>
+  <text class="t" x="538" y="204">default · critical-pages</text>
+
+  <!-- Stage 4 -->
+  <rect class="card" x="760" y="110" width="190" height="130" rx="12"/>
+  <text class="stage-num" x="778" y="136">04</text>
+  <text class="stage-title" x="804" y="137">Notify</text>
+  <text class="t" x="778" y="164">webhook POST (3 s)</text>
+  <text class="t" x="778" y="184">delivery log</text>
+  <text class="t" x="778" y="204">UI toast + sidebar badge</text>
+
+  <!-- Stage 5 -->
+  <rect class="card" x="1000" y="110" width="190" height="130" rx="12"/>
+  <text class="stage-num" x="1018" y="136">05</text>
+  <text class="stage-title" x="1044" y="137">Record</text>
+  <text class="t" x="1018" y="164">events (last 50)</text>
+  <text class="t" x="1018" y="184">alerts_routed in /metrics</text>
+  <text class="t" x="1018" y="204">/api/alerts/active</text>
+
+  <!-- Stage arrows -->
+  <line x1="230" y1="175" x2="278" y2="175" stroke="#5b8cff" stroke-width="2" marker-end="url(#arr)"/>
+  <text class="edge" x="254" y="165" text-anchor="middle">series</text>
+  <line x1="470" y1="175" x2="518" y2="175" stroke="#5b8cff" stroke-width="2" marker-end="url(#arr)"/>
+  <text class="edge" x="494" y="165" text-anchor="middle">firing</text>
+  <line x1="710" y1="175" x2="758" y2="175" stroke="#5b8cff" stroke-width="2" marker-end="url(#arr)"/>
+  <text class="edge" x="734" y="165" text-anchor="middle">matched</text>
+  <line x1="950" y1="175" x2="998" y2="175" stroke="#5b8cff" stroke-width="2" marker-end="url(#arr)"/>
+  <text class="edge" x="974" y="165" text-anchor="middle">sent</text>
+
+  <!-- State machine -->
+  <rect class="card" x="40" y="310" width="310" height="160" rx="14"/>
+  <text class="h" x="58" y="340">RULE STATE MACHINE</text>
+  <rect class="item" x="58" y="358" width="62" height="30" rx="7"/>
+  <text class="t" x="89" y="378" text-anchor="middle">ok</text>
+  <line x1="120" y1="373" x2="148" y2="373" stroke="#5b8cff" stroke-width="1.8" marker-end="url(#arr)"/>
+  <text class="edge" x="134" y="354" text-anchor="middle" font-size="9.5">cond</text>
+  <rect class="item" x="150" y="358" width="82" height="30" rx="7"/>
+  <text class="t" x="191" y="378" text-anchor="middle">pending</text>
+  <line x1="232" y1="373" x2="260" y2="373" stroke="#5b8cff" stroke-width="1.8" marker-end="url(#arr)"/>
+  <text class="edge" x="246" y="354" text-anchor="middle" font-size="9.5">for_s</text>
+  <rect class="item" x="262" y="358" width="62" height="30" rx="7"/>
+  <text class="t" x="293" y="378" text-anchor="middle">firing</text>
+  <text class="s" x="58" y="416">firing → "firing" event routed immediately</text>
+  <text class="s" x="58" y="438">recovery → ok + "resolved" event</text>
+  <text class="s" x="58" y="458">pending resets if condition clears</text>
+
+  <!-- Silences -->
+  <rect class="card" x="370" y="310" width="310" height="160" rx="14"/>
+  <text class="h" x="388" y="340">SILENCES</text>
+  <text class="t" x="388" y="368">mute rule for N minutes (1–1440)</text>
+  <text class="t" x="388" y="390">rule state still tracked</text>
+  <text class="t" x="388" y="412">firing marked silenced: true</text>
+  <text class="t" x="388" y="434">no routing · no webhook · no toast</text>
+  <text class="s" x="388" y="458">POST /api/silences · DELETE /api/silences/&lt;rule&gt;</text>
+  <line x1="525" y1="310" x2="525" y2="244" stroke="#8f9bb4" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrd)"/>
+  <text class="edge" x="533" y="288" font-size="10">suppresses route</text>
+
+  <!-- Analysis -->
+  <rect class="card" x="700" y="310" width="310" height="160" rx="14"/>
+  <text class="h" x="718" y="340">ANALYSIS — READ-ONLY</text>
+  <text class="t" x="718" y="368">forecast ETA — least-squares on ring</text>
+  <text class="t" x="718" y="390">z-score anomalies ≥ 3σ</text>
+  <text class="t" x="718" y="412">p95 threshold suggestion</text>
+  <text class="s" x="718" y="440">read-only over series — never blocks the tick</text>
+  <text class="s" x="718" y="458">shown on gauges, banners, /api/suggest</text>
+
+  <!-- Footer -->
+  <text class="s" x="40" y="530">Firing events carry: rule, severity, summary, runbook, value, threshold, op, receivers, silenced flag, timestamp</text>
+  <text class="s" x="40" y="552">Webhook payload: JSON POST · timeout 3 s · delivery log keeps last 20 attempts (status or error)</text>
+  <text class="s" x="1200" y="600" text-anchor="end">Promenthus v0.5.0</text>
+</svg>

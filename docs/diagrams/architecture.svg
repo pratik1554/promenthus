@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 720" width="1240" height="720" font-family="Segoe UI, system-ui, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#5b8cff"/>
+    </marker>
+    <marker id="arrc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrv" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#a78bfa"/>
+    </marker>
+  </defs>
+  <style>
+    .card { fill: #111829; stroke: #2a3757; stroke-width: 1.5; }
+    .item { fill: #172035; stroke: #232e47; stroke-width: 1; }
+    .h { fill: #8f9bb4; font-size: 12px; font-weight: 700; letter-spacing: 1.6px; }
+    .t { fill: #e7ecf6; font-size: 13px; }
+    .s { fill: #68738e; font-size: 11.5px; }
+    .edge { font-size: 11px; fill: #9fb0d8; }
+    .code { font-family: Consolas, monospace; }
+  </style>
+
+  <rect width="1240" height="720" fill="#0a0f1c"/>
+  <text x="40" y="50" font-size="26" font-weight="700" fill="#e7ecf6">Promenthus — System Architecture</text>
+  <text x="40" y="74" font-size="13.5" fill="#8f9bb4">C core engine · Python routing layer · TypeScript dashboard — zero runtime dependencies</text>
+
+  <!-- TypeScript UI -->
+  <rect class="card" x="36" y="110" width="290" height="500" rx="14"/>
+  <text class="h" x="56" y="140">TYPESCRIPT UI</text>
+  <rect class="item" x="52" y="160" width="258" height="38" rx="8"/>
+  <text class="t" x="66" y="184">Host — gauges, top processes, simulate</text>
+  <rect class="item" x="52" y="206" width="258" height="38" rx="8"/>
+  <text class="t" x="66" y="230">Overview — KPI cards, system status</text>
+  <rect class="item" x="52" y="252" width="258" height="38" rx="8"/>
+  <text class="t" x="66" y="276">Metrics — table, sparklines, ingest</text>
+  <rect class="item" x="52" y="298" width="258" height="38" rx="8"/>
+  <text class="t" x="66" y="322">Alerts — rules CRUD, events, webhooks</text>
+  <rect class="item" x="52" y="344" width="258" height="38" rx="8"/>
+  <text class="t" x="66" y="368">Chart explorer modal (SVG)</text>
+  <text class="s" x="56" y="420">tsc-only · no framework</text>
+  <text class="s" x="56" y="440">Polling every 2 s (configurable)</text>
+  <text class="s" x="56" y="460">CSP default-src 'self'</text>
+
+  <!-- Python routing -->
+  <rect class="card" x="430" y="110" width="390" height="500" rx="14"/>
+  <text class="h" x="452" y="140">PYTHON ROUTING / API — STDLIB ONLY</text>
+  <rect class="item" x="448" y="160" width="354" height="34" rx="8"/>
+  <text class="t" x="462" y="182">ThreadingHTTPServer · HTTP/1.1 keep-alive</text>
+  <rect class="item" x="448" y="202" width="354" height="34" rx="8"/>
+  <text class="t" x="462" y="224">REST API /api/* · /metrics (Prometheus)</text>
+  <rect class="item" x="448" y="244" width="354" height="34" rx="8"/>
+  <text class="t" x="462" y="266">Collector thread — 2 s tick → ingest_batch</text>
+  <rect class="item" x="448" y="286" width="354" height="34" rx="8"/>
+  <text class="t" x="462" y="308">Rule engine: ok → pending → firing → resolved</text>
+  <rect class="item" x="448" y="328" width="354" height="34" rx="8"/>
+  <text class="t" x="462" y="350">Router (receivers.json) · webhook delivery</text>
+  <rect class="item" x="448" y="370" width="354" height="34" rx="8"/>
+  <text class="t" x="462" y="392">Analysis — forecast ETA · z-score anomalies</text>
+  <rect class="item" x="448" y="412" width="354" height="34" rx="8"/>
+  <text class="t" x="462" y="434">Rules CRUD + silences · load simulator</text>
+  <text class="s" x="452" y="482">Origin + Content-Type enforced</text>
+  <text class="s" x="452" y="502">Optional token (X-Promenthus-Token)</text>
+  <text class="s" x="452" y="522">64 request threads · 15 s timeout</text>
+
+  <!-- C core -->
+  <rect class="card" x="890" y="110" width="314" height="310" rx="14"/>
+  <text class="h" x="912" y="140">C CORE — promenthus-core.dll</text>
+  <rect class="item" x="906" y="160" width="282" height="34" rx="8"/>
+  <text class="t" x="920" y="182">FNV-1a hash table · 100k series cap</text>
+  <rect class="item" x="906" y="202" width="282" height="34" rx="8"/>
+  <text class="t" x="920" y="224">Ring buffers 16 → 256 pts (lazy)</text>
+  <rect class="item" x="906" y="244" width="282" height="34" rx="8"/>
+  <text class="t" x="920" y="266">RW locks (SRWLOCK) · batch ingest</text>
+  <rect class="item" x="906" y="286" width="282" height="34" rx="8"/>
+  <text class="t" x="920" y="308">Series listing · range queries</text>
+
+  <!-- Win32 APIs -->
+  <rect class="card" x="890" y="460" width="314" height="150" rx="14"/>
+  <text class="h" x="912" y="490">WIN32 APIS</text>
+  <text class="t" x="912" y="516" font-size="12">GetSystemTimes · GlobalMemoryStatusEx</text>
+  <text class="t" x="912" y="538" font-size="12">PDH PhysicalDisk counters</text>
+  <text class="t" x="912" y="560" font-size="12">GetDiskFreeSpaceEx · Toolhelp32 · PSAPI</text>
+
+  <!-- Arrows -->
+  <line x1="326" y1="330" x2="428" y2="330" stroke="#5b8cff" stroke-width="2" marker-end="url(#arr)" marker-start="url(#arr)"/>
+  <text class="edge" x="377" y="316" text-anchor="middle">HTTP/1.1 JSON</text>
+  <text class="edge" x="377" y="350" text-anchor="middle">keep-alive</text>
+
+  <line x1="820" y1="290" x2="888" y2="290" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrc)" marker-start="url(#arrc)"/>
+  <text class="edge" x="854" y="276" text-anchor="middle">ctypes FFI</text>
+  <text class="edge" x="854" y="310" text-anchor="middle">batch ingest</text>
+
+  <line x1="1047" y1="422" x2="1047" y2="458" stroke="#a78bfa" stroke-width="2" marker-end="url(#arrv)"/>
+  <text class="edge" x="1060" y="446">calls</text>
+
+  <!-- Footer -->
+  <text class="s" x="40" y="660">Browser ↔ API: JSON over HTTP/1.1 · same-origin enforced · optional token auth</text>
+  <text class="s" x="40" y="682">Limits: 50k samples/request · body ≤ 16 MB · valid sample names [A-Za-z_:][A-Za-z0-9_.:-]{0,127} · finite values only</text>
+  <text class="s" x="1200" y="700" text-anchor="end">Promenthus v0.5.0</text>
+</svg>
