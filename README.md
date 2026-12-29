@@ -28,6 +28,7 @@ alerts that route to receivers and webhooks.
 - [Security](#security)
 - [Scaling & Limits](#scaling--limits)
 - [Testing & CI](#testing--ci)
+- [Troubleshooting](#troubleshooting)
 - [Project Layout](#project-layout)
 - [Key Statistics](#key-statistics)
 - [Documentation](#documentation)
@@ -65,6 +66,9 @@ runtime; hot-path storage and sampling in C; one FFI call per HTTP request or co
 | :---: | :---: |
 | ![Metrics view](docs/screenshots/metrics.png) | ![Alerts view](docs/screenshots/alerts.png) |
 | Searchable series table with sparklines and ingest; click a sparkline for the chart explorer | Resource limits, rules CRUD with runbooks and mute, alert events, webhook deliveries |
+
+![Chart explorer modal](docs/screenshots/chart.png)
+*Chart explorer — click any sparkline: threshold overlays, point count, compare-series selector.*
 
 ## Architecture
 
@@ -252,6 +256,19 @@ bash scripts/build.sh
 cd routing && python3 -m unittest discover -s tests -t . -v
 ```
 
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| `promenthus-core.dll` / `libpromenthus-core.so` not found | Build first (`.\build.cmd` / `bash scripts/build.sh`), or set `PROMENTHUS_CORE_PATH=/full/path/to/library` |
+| Dashboard 404 / blank UI | `ui/dist` not built — run the build script, then restart the API (UI is served from `ui/dist` only) |
+| PowerShell "running scripts is disabled" | Use `.\build.cmd` / `.\dev.cmd` (or `-ExecutionPolicy Bypass`) |
+| Dashboard Offline / 401 toasts | Server token set but not in UI — click the topbar key icon and enter it (`sessionStorage`) |
+| `GET /api/health` → `"degraded"` | Check `last_error` / `last_tick_age_seconds` in the payload and server logs; collector thread may have died |
+| `Address already in use` | Another instance is running — stop it or pass `--port 8301` |
+| Linux: `cmake`/`ninja` not found | `sudo apt-get install -y build-essential cmake ninja-build python3 nodejs npm` |
+| Hand-edited `rules.json` ignored | Invalid JSON/schema keeps the previous config — fix the file (error is logged); valid edits reload on the next tick |
+
 ## Project Layout
 
 ```
@@ -294,10 +311,11 @@ promenthus/
 ## Documentation
 
 - **Static docs site:** open [`docs/index.html`](docs/index.html) in any browser — works offline
-  without a server (architecture, alerting pipeline, screenshots, API, security, build & tests).
+  without a server (what's new, architecture, alerting pipeline, screenshots, API, security,
+  build & tests, troubleshooting). Also published via GitHub Pages from `docs/`.
 - **Diagrams:** [`docs/diagrams/architecture.svg`](docs/diagrams/architecture.svg) ·
   [`docs/diagrams/alert-flow.svg`](docs/diagrams/alert-flow.svg)
-- **Screenshots:** [`docs/screenshots/`](docs/screenshots/)
+- **Screenshots:** [`docs/screenshots/`](docs/screenshots/) — Host, Overview, Metrics, Alerts, and the chart explorer (captured from v0.5.1)
 - **Project docs:** [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md) · [SECURITY.md](SECURITY.md)
 
 ## Roadmap

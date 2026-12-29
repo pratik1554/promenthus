@@ -143,6 +143,7 @@
       </div>
     </div>
     <a class="nav-link" href="#overview">Overview</a>
+    <a class="nav-link" href="#whats-new">What’s new in 0.5.1</a>
     <a class="nav-link" href="#architecture">Architecture</a>
     <a class="nav-link" href="#alerting">Alerting pipeline</a>
     <a class="nav-link" href="#screenshots">Screenshots</a>
@@ -151,6 +152,7 @@
     <a class="nav-link" href="#api">API reference</a>
     <a class="nav-link" href="#security">Security</a>
     <a class="nav-link" href="#testing">Build &amp; tests</a>
+    <a class="nav-link" href="#troubleshooting">Troubleshooting</a>
     <a class="nav-link" href="#roadmap">Roadmap</a>
     <div class="side-foot">promenthus-core 0.5.1 · API v0.5.1</div>
   </nav>
@@ -168,6 +170,7 @@
         <span class="badge b-blue">C99 core · &lt;4 KB max per series</span>
         <span class="badge b-cyan">Python 3.11+ · stdlib-only</span>
         <span class="badge b-violet">TypeScript UI · zero deps</span>
+        <span class="badge b-blue">Windows · Ubuntu 24.04</span>
         <span class="badge b-green">73 Python + C tests</span>
       </div>
       <div class="grid-3" style="margin-top: 22px;">
@@ -189,10 +192,39 @@
       </div>
     </section>
 
+    <section id="whats-new">
+      <h2>What’s new in 0.5.1</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Added</h3>
+          <ul class="clean">
+            <li><strong>Linux support</strong> — native <code>/proc</code> + <code>statvfs</code> samplers, <code>scripts/build.sh</code> / <code>dev.sh</code>, and an Ubuntu 24.04 CI job next to Windows.</li>
+            <li><strong>C test harness</strong> — <code>core/tests/test_core.c</code> via CTest, run by both build scripts and CI.</li>
+            <li><strong>Dashboard token modal</strong> — topbar key icon stores the token in <code>sessionStorage</code> and sends <code>X-Promenthus-Token</code> on every request.</li>
+            <li><strong>Evaluate-on-ingest</strong> — rules re-evaluate on every <code>POST /api/samples</code> across all rule series, with stale-series auto-resolution.</li>
+            <li><strong>Config file watching</strong> — hand edits to <code>rules.json</code> / <code>receivers.json</code> reload automatically (mtime watch).</li>
+            <li><strong>Static caching</strong> — <code>ETag</code> / <code>304</code> and <code>HEAD</code> for UI files; <code>PROMENTHUS_CORE_PATH</code> override for the core library.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Changed &amp; fixed</h3>
+          <ul class="clean">
+            <li><strong>Health endpoint</strong> — <code>/api/health</code> reports collector liveness, last-tick age and last error (<code>ok</code> / <code>degraded</code>).</li>
+            <li><strong>Forecasting both ways</strong> — falling trends now get an ETA for lower-bound (<code>&lt;</code> / <code>&lt;=</code>) thresholds.</li>
+            <li><strong>Thread-safe top processes</strong> — locked sampling, and <code>sort=memory</code> sorts across all processes in C before slicing.</li>
+            <li><strong>No fake warm-up zeros</strong> — first CPU / disk-rate samples are no longer ingested as real <code>0</code> readings.</li>
+            <li><strong>Correct counters</strong> — <code>alerts_routed</code> counts only alerts matched to a receiver; Prometheus names can no longer collide.</li>
+            <li><strong>HTTP integrity</strong> — <code>DELETE</code> requests no longer risk keep-alive desync; duplicate rule names are rejected on load.</li>
+          </ul>
+          <p class="faint" style="margin-top: 8px;">Full history: <a href="https://github.com/pratik1554/promenthus/blob/main/CHANGELOG.md">CHANGELOG.md</a> · <a href="https://github.com/pratik1554/promenthus/releases/tag/v0.5.1">GitHub release v0.5.1</a></p>
+        </div>
+      </div>
+    </section>
+
     <section id="architecture">
       <h2>Architecture</h2>
       <figure>
-        <img src="diagrams/architecture.svg" alt="Promenthus system architecture diagram: TypeScript UI, Python routing/API, C core DLL and Win32 APIs" />
+        <img src="diagrams/architecture.svg" alt="Promenthus system architecture diagram: TypeScript UI, Python routing/API, C core library and native Win32 / Linux samplers" />
         <figcaption>Three layers communicating over two boundaries: HTTP/1.1 JSON between the browser and the API, ctypes FFI between Python and the C core.</figcaption>
       </figure>
       <div class="grid-2">
@@ -243,7 +275,7 @@
       <div class="grid-2">
         <figure class="card shot">
           <img src="screenshots/host.png" alt="Host view with CPU, memory and disk gauges, alerts strip, disk I/O tiles, top processes and simulate load" />
-          <figcaption>Host — live gauges with threshold markers, Disk I/O sparklines, Top processes, Simulate load.</figcaption>
+          <figcaption>Host — live gauges with threshold markers and forecast ETAs, Forecast banners, Disk I/O sparklines, Top processes, Simulate load.</figcaption>
         </figure>
         <figure class="card shot">
           <img src="screenshots/alerts.png" alt="Alerts view with resource limits table, rule actions, alert events and routing history" />
@@ -252,6 +284,10 @@
         <figure class="card shot">
           <img src="screenshots/metrics.png" alt="Metrics view with searchable series table, sparklines and ingest form" />
           <figcaption>Metrics — search, sort, paginate, ingest; click a sparkline for the chart explorer.</figcaption>
+        </figure>
+        <figure class="card shot">
+          <img src="screenshots/chart.png" alt="Chart explorer modal for host.cpu.usage with threshold rule overlays and a compare selector" />
+          <figcaption>Chart explorer — click a sparkline: threshold overlays, point count, compare-series selector.</figcaption>
         </figure>
         <figure class="card shot">
           <img src="screenshots/overview.png" alt="Overview view with KPI cards, system status and recent series" />
@@ -267,15 +303,15 @@
         <table>
           <thead><tr><th>Series</th><th>Meaning</th><th>Source</th></tr></thead>
           <tbody>
-            <tr><td><code>host.cpu.usage</code></td><td>CPU utilization %</td><td>GetSystemTimes deltas</td></tr>
-            <tr><td><code>host.mem.usage</code></td><td>Physical memory used %</td><td>GlobalMemoryStatusEx</td></tr>
-            <tr><td><code>host.disk.usage</code></td><td>C: drive space used %</td><td>GetDiskFreeSpaceEx</td></tr>
-            <tr><td><code>host.disk.read.bps</code> / <code>write.bps</code></td><td>Disk throughput bytes/s</td><td>PDH PhysicalDisk counters</td></tr>
-            <tr><td><code>host.disk.read.iops</code> / <code>write.iops</code></td><td>Disk operations per second</td><td>PDH PhysicalDisk counters</td></tr>
+            <tr><td><code>host.cpu.usage</code></td><td>CPU utilization %</td><td>Windows: GetSystemTimes deltas · Linux: <code>/proc/stat</code></td></tr>
+            <tr><td><code>host.mem.usage</code></td><td>Physical memory used %</td><td>Windows: GlobalMemoryStatusEx · Linux: <code>/proc/meminfo</code></td></tr>
+            <tr><td><code>host.disk.usage</code></td><td>System drive space used %</td><td>Windows: GetDiskFreeSpaceEx (<code>C:</code>) · Linux: <code>statvfs("/") </code></td></tr>
+            <tr><td><code>host.disk.read.bps</code> / <code>write.bps</code></td><td>Disk throughput bytes/s</td><td>Windows: PDH PhysicalDisk · Linux: <code>/proc/diskstats</code> (512 B sectors)</td></tr>
+            <tr><td><code>host.disk.read.iops</code> / <code>write.iops</code></td><td>Disk operations per second</td><td>Windows: PDH PhysicalDisk · Linux: <code>/proc/diskstats</code></td></tr>
           </tbody>
         </table>
       </div>
-      <p class="muted" style="margin-top: 12px;">Top processes: <code>GET /api/processes?limit=10&amp;sort=cpu|memory</code> — CPU from GetProcessTimes deltas normalised by core count, memory from PSAPI working set.</p>
+      <p class="muted" style="margin-top: 12px;">Top processes: <code>GET /api/processes?limit=10&amp;sort=cpu|memory</code> — Windows: CPU from GetProcessTimes deltas normalised by core count, memory from PSAPI working set; Linux: <code>/proc/&lt;pid&gt;/stat</code> ticks and <code>statm</code> RSS. Sorting happens in C across all processes before slicing.</p>
     </section>
 
     <section id="rules">
@@ -304,6 +340,9 @@
             <li><strong>Webhooks</strong> — receivers may define <code>"webhook": "http://..."</code>; firing alerts POST a JSON payload (3 s timeout, delivery log).</li>
             <li><strong>Suggestions</strong> — <code>GET /api/suggest?percentile=95</code> fills thresholds from history.</li>
             <li><strong>Load simulator</strong> — bounded CPU / I/O bursts (<code>POST /api/simulate</code>) to watch thresholds fire live.</li>
+            <li><strong>Evaluate-on-ingest</strong> — every <code>POST /api/samples</code> re-evaluates all rules against current values, including custom series and with <code>--no-collector</code> (ingested series only).</li>
+            <li><strong>Stale auto-resolve</strong> — a series with no fresh point for <code>max(10 s, 5 × interval)</code> is treated as missing, so a dead source resolves instead of firing forever.</li>
+            <li><strong>Config hot reload</strong> — hand edits to <code>rules.json</code> / <code>receivers.json</code> are picked up on the next tick; an invalid file keeps the previous config and logs the error.</li>
           </ul>
         </div>
       </div>
@@ -365,7 +404,7 @@ curl -X POST http://127.0.0.1:8300/api/silences \
           <li><strong>HTTP/1.1 integrity</strong> — duplicate/invalid Content-Length rejected, pre-body rejections close the connection (no keep-alive desync), 15 s socket timeout, 64-thread cap (503 beyond).</li>
           <li><strong>Response hardening</strong> — CSP <code>default-src 'self'</code>, <code>X-Content-Type-Options: nosniff</code>, <code>X-Frame-Options: DENY</code>, generic <code>Server</code> header.</li>
           <li><strong>Capacity</strong> — 100k series cap, lazy ring growth, body ≤ 16 MB, 50k samples per request.</li>
-          <li><strong>Auth</strong> — optional token (<code>--token</code> or <code>PROMENTHUS_TOKEN</code>, header <code>X-Promenthus-Token</code>); warning when binding non-loopback without a token.</li>
+          <li><strong>Auth</strong> — optional token (<code>--token</code> or <code>PROMENTHUS_TOKEN</code>, header <code>X-Promenthus-Token</code>); warning when binding non-loopback without a token. In the dashboard, the topbar key icon opens a token modal that stores the token in <code>sessionStorage</code> and sends it on every request.</li>
         </ul>
       </div>
     </section>
@@ -402,6 +441,25 @@ python -m unittest discover -s tests -t . -v</code></pre>
       <p class="faint" style="margin-top: 10px;">73 Python tests + a C harness (ctest) cover storage, API, validation, security hardening, rules CRUD, silences, webhooks, analysis and collector behaviour. CI matrix: windows-latest + ubuntu-24.04.</p>
     </section>
 
+    <section id="troubleshooting">
+      <h2>Troubleshooting</h2>
+      <div class="card" style="padding: 8px 14px;">
+        <table>
+          <thead><tr><th>Symptom</th><th>Likely cause</th><th>Fix</th></tr></thead>
+          <tbody>
+            <tr><td><code>promenthus-core.dll not found</code> / <code>libpromenthus-core.so not found</code></td><td>C core not built, or library in a non-standard location</td><td>Run the build script (<code>.\build.cmd</code> / <code>bash scripts/build.sh</code>), or start with <code>PROMENTHUS_CORE_PATH=/full/path/to/library</code></td></tr>
+            <tr><td>Dashboard returns JSON <code>404</code> / blank page</td><td><code>ui/dist</code> not built yet</td><td>Build the UI (same build scripts), then restart the API — the server only serves files from <code>ui/dist</code></td></tr>
+            <tr><td>PowerShell: “cannot be loaded because running scripts is disabled”</td><td>Execution policy blocks <code>.ps1</code></td><td>Use <code>.\build.cmd</code> / <code>.\dev.cmd</code>, or run with <code>powershell -ExecutionPolicy Bypass -File scripts\build.ps1</code></td></tr>
+            <tr><td>Dashboard stuck “Offline”, <code>401</code> toasts</td><td>Server requires a token but the UI has none</td><td>Click the topbar key icon, enter the token (kept in <code>sessionStorage</code> for the tab session)</td></tr>
+            <tr><td><code>GET /api/health</code> returns <code>"status": "degraded"</code></td><td>Collector thread stopped, ticks stale, or a tick error</td><td>Check <code>last_error</code> / <code>last_tick_age_seconds</code> in the health payload and the server logs; restart if the thread died</td></tr>
+            <tr><td><code>Address already in use</code> on startup</td><td>Another instance is bound to the port</td><td>Stop the other instance, or pass <code>--port 8301</code></td></tr>
+            <tr><td>Linux build fails (<code>cmake</code> / <code>ninja</code> not found)</td><td>Toolchain missing</td><td><code>sudo apt-get install -y build-essential cmake ninja-build python3 nodejs npm</code></td></tr>
+            <tr><td>Hand-edited <code>rules.json</code> seems ignored</td><td>Invalid JSON / schema — previous config is kept</td><td>Fix the file (see server log for the parse error); valid edits reload on the next tick</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     <section id="roadmap">
       <h2>Roadmap</h2>
       <div class="card">
@@ -416,7 +474,7 @@ python -m unittest discover -s tests -t . -v</code></pre>
     </section>
 
     <footer class="page">
-      Promenthus v0.5.1 — generated documentation · open <code>docs/index.html</code> in any browser (no server required) · Licensed under the <a href="../LICENSE">Apache License 2.0</a>.
+      Promenthus v0.5.1 — documentation · open <code>docs/index.html</code> in any browser (no server required) · <a href="https://github.com/pratik1554/promenthus/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/pratik1554/promenthus/blob/main/CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/pratik1554/promenthus/blob/main/SECURITY.md">Security</a> · Licensed under the <a href="https://github.com/pratik1554/promenthus/blob/main/LICENSE">Apache License 2.0</a>.
     </footer>
   </main>
 </div>
