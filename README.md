@@ -305,7 +305,7 @@ promenthus/
 | Platforms | **Windows (10/11, Server 2019+)** and **Ubuntu 24.04 LTS** |
 | HTTP routes | 16 `/api` paths (incl. CRUD subpaths) + Prometheus `/metrics` |
 | UI views | 4 (Host, Overview, Metrics, Alerts) + chart explorer modal |
-| Screenshots / diagrams | 4 live screenshots, 2 architecture diagrams |
+| Screenshots / diagrams | 5 live screenshots, 2 architecture diagrams |
 | Runtime dependencies | **None** — stdlib Python, OS-linked C, dependency-free UI |
 
 ## Documentation
