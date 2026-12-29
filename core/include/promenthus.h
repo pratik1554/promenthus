@@ -93,10 +93,11 @@ PROM_API int promenthus_series_name(int index, char* out, int out_len);
 PROM_API int promenthus_host_stats(promenthus_host_stats_t* out);
 
 /*
- * Snapshot running processes sorted by CPU% descending (first call reports 0 CPU).
- * Returns the number of entries written (<= max_count), or a negative error code.
+ * Snapshot running processes sorted descending by CPU% (sort_by_memory == 0) or by
+ * working-set bytes (sort_by_memory != 0), evaluated over all sampled processes.
+ * First call reports 0 CPU. Returns number of entries written (<= max_count), or negative.
  */
-PROM_API int promenthus_top_processes(promenthus_process_info_t* out, int max_count);
+PROM_API int promenthus_top_processes(promenthus_process_info_t* out, int max_count, int sort_by_memory);
 
 #ifdef __cplusplus
 }

@@ -20,7 +20,7 @@ static void unlock_write(void) { pthread_rwlock_unlock(&g_lock); }
 #endif
 
 #ifndef PROMENTHUS_VERSION
-#define PROMENTHUS_VERSION "0.5.0"
+#define PROMENTHUS_VERSION "0.5.1"
 #endif
 
 #define INITIAL_BUCKETS 256
@@ -132,6 +132,13 @@ static void series_grow(series_t* s) {
 }
 
 static void series_append(series_t* s, double value, long long ts) {
+    if (s->count > 0) {
+        int last = (s->head + s->cap - 1) % s->cap;
+        if (s->points[last].ts == ts) {
+            s->points[last].value = value;
+            return;
+        }
+    }
     if (s->count == s->cap && s->cap < PROMENTHUS_POINTS_PER_SERIES) {
         series_grow(s);
     }
@@ -167,6 +174,14 @@ int promenthus_ingest_batch(const promenthus_sample_in_t* samples, int count) {
     }
 
     lock_write();
+    size_t new_count = 0;
+    for (int i = 0; i < count; i++) {
+        if (!find_series(samples[i].name)) new_count++;
+    }
+    if (g_count + new_count > MAX_SERIES) {
+        unlock_write();
+        return -2;
+    }
     int rc = 0;
     for (int i = 0; i < count; i++) {
         series_t* s = find_series(samples[i].name);

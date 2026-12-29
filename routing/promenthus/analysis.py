@@ -11,7 +11,8 @@ ANOMALY_Z_THRESHOLD = 3.0
 def linear_forecast(points, target, max_horizon=DEFAULT_HORIZON_SECONDS):
     """Estimate seconds until value reaches target, or None if not trending there.
 
-    points: list of {"value": float, "ts": int} oldest first.
+    Works for both rising trends approaching an upper threshold and falling
+    trends approaching a lower threshold. points oldest first.
     """
     if len(points) < MIN_FORECAST_POINTS or not math.isfinite(target):
         return None
@@ -26,11 +27,9 @@ def linear_forecast(points, target, max_horizon=DEFAULT_HORIZON_SECONDS):
         return None
     sxy = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys))
     slope = sxy / sxx
-    if not math.isfinite(slope) or slope <= 0:
+    if not math.isfinite(slope) or slope == 0:
         return None
     current = ys[-1]
-    if current >= target:
-        return None
     eta = (target - current) / slope
     if not math.isfinite(eta) or eta <= 0 or eta > max_horizon:
         return None

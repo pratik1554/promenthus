@@ -102,7 +102,13 @@ def load_rules(path=RULES_PATH):
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, list):
         raise ValueError("rules config must be a JSON list")
-    return [build_rule(item) for item in data]
+    rules = [build_rule(item) for item in data]
+    seen = set()
+    for rule in rules:
+        if rule.name in seen:
+            raise ValueError(f"duplicate rule name '{rule.name}' in rules config")
+        seen.add(rule.name)
+    return rules
 
 
 def dump_rules(rules, path=RULES_PATH):

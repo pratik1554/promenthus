@@ -18,6 +18,7 @@ DEFAULT_RECEIVERS = [
 ]
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[1] / "receivers.json"
+RECEIVERS_PATH = DEFAULT_CONFIG_PATH
 
 
 class Router:

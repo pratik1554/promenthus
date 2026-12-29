@@ -1,11 +1,20 @@
 cmake_minimum_required(VERSION 3.16)
-project(promenthus VERSION 0.5.0 LANGUAGES C)
+project(promenthus VERSION 0.5.1 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-add_library(promenthus-core SHARED core/src/core.c core/src/collector.c)
-target_include_directories(promenthus-core PRIVATE core/include)
+set(PROMENTHUS_SOURCES core/src/core.c)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # /proc + statvfs implementation of host and process samplers
+    list(APPEND PROMENTHUS_SOURCES core/src/collector_linux.c)
+else()
+    # Win32 implementation (host and top-processes are stubs on other platforms)
+    list(APPEND PROMENTHUS_SOURCES core/src/collector.c)
+endif()
+
+add_library(promenthus-core SHARED ${PROMENTHUS_SOURCES})
+target_include_directories(promenthus-core PUBLIC core/include)
 target_compile_definitions(promenthus-core PRIVATE
     PROMENTHUS_BUILD
     PROMENTHUS_VERSION="${PROJECT_VERSION}"
@@ -19,4 +28,12 @@ set_target_properties(promenthus-core PROPERTIES
 if(WIN32)
     set_target_properties(promenthus-core PROPERTIES PREFIX "")
     target_link_libraries(promenthus-core PRIVATE pdh psapi)
+else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(promenthus-core PRIVATE Threads::Threads)
 endif()
+
+enable_testing()
+add_executable(promenthus-core-tests core/tests/test_core.c)
+target_link_libraries(promenthus-core-tests PRIVATE promenthus-core)
+add_test(NAME core-tests COMMAND promenthus-core-tests)

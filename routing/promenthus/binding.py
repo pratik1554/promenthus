@@ -1,6 +1,7 @@
 """ctypes binding to the promenthus-core C library."""
 
 import ctypes
+import os
 import sys
 from pathlib import Path
 
@@ -105,7 +106,11 @@ class Core:
         self._lib.promenthus_series_name.restype = ctypes.c_int
         self._lib.promenthus_host_stats.argtypes = [ctypes.POINTER(HostStats)]
         self._lib.promenthus_host_stats.restype = ctypes.c_int
-        self._lib.promenthus_top_processes.argtypes = [ctypes.POINTER(ProcessInfo), ctypes.c_int]
+        self._lib.promenthus_top_processes.argtypes = [
+            ctypes.POINTER(ProcessInfo),
+            ctypes.c_int,
+            ctypes.c_int,
+        ]
         self._lib.promenthus_top_processes.restype = ctypes.c_int
 
     def version(self):
@@ -151,7 +156,10 @@ class Core:
         n = self._lib.promenthus_query_range(name.encode("utf-8"), buf, limit)
         if n < 0:
             return None
-        return [{"value": buf[i].value, "ts": buf[i].ts} for i in range(n)]
+        merged = {}
+        for i in range(n):
+            merged[buf[i].ts] = buf[i].value
+        return [{"value": merged[ts], "ts": ts} for ts in sorted(merged)]
 
     def series_count(self):
         return self._lib.promenthus_series_count()
@@ -171,10 +179,10 @@ class Core:
             return None
         return {name: getattr(stats, name) for name, _ in HostStats._fields_}
 
-    def top_processes(self, max_count=10):
+    def top_processes(self, max_count=10, sort_by_memory=False):
         max_count = max(1, min(int(max_count), 64))
         buf = (ProcessInfo * max_count)()
-        n = self._lib.promenthus_top_processes(buf, max_count)
+        n = self._lib.promenthus_top_processes(buf, max_count, 1 if sort_by_memory else 0)
         if n < 0:
             return None
         return [
@@ -189,6 +197,8 @@ class Core:
 
 
 def load_core(path=None):
+    if path is None:
+        path = os.environ.get("PROMENTHUS_CORE_PATH")
     if path:
         return Core(ctypes.CDLL(str(path)))
     lib_name = _LIB_NAMES.get(sys.platform)

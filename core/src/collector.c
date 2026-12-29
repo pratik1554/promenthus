@@ -144,10 +144,13 @@ typedef struct {
 
 static proc_prev_t g_proc_prev[PROC_PREV];
 static int g_proc_prev_n = 0;
+static SRWLOCK g_proc_lock = SRWLOCK_INIT;
 
-int promenthus_top_processes(promenthus_process_info_t* out, int max_count) {
+int promenthus_top_processes(promenthus_process_info_t* out, int max_count, int sort_by_memory) {
     if (!out || max_count <= 0) return -1;
     if (max_count > 64) max_count = 64;
+
+    AcquireSRWLockExclusive(&g_proc_lock);
 
     SYSTEM_INFO si;
     GetSystemInfo(&si);
@@ -158,7 +161,10 @@ int promenthus_top_processes(promenthus_process_info_t* out, int max_count) {
     int n = 0;
 
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) return -4;
+    if (snap == INVALID_HANDLE_VALUE) {
+        ReleaseSRWLockExclusive(&g_proc_lock);
+        return -4;
+    }
     PROCESSENTRY32W pe;
     pe.dwSize = sizeof(pe);
     if (Process32FirstW(snap, &pe)) {
@@ -228,7 +234,9 @@ int promenthus_top_processes(promenthus_process_info_t* out, int max_count) {
     for (int i = 0; i < take; i++) {
         int best = i;
         for (int j = i + 1; j < n; j++) {
-            if (items[j].cpu > items[best].cpu) best = j;
+            int better = sort_by_memory ? (items[j].mem > items[best].mem)
+                                        : (items[j].cpu > items[best].cpu);
+            if (better) best = j;
         }
         if (best != i) {
             proc_item_t tmp = items[i];
@@ -241,6 +249,7 @@ int promenthus_top_processes(promenthus_process_info_t* out, int max_count) {
         o->cpu_percent = items[i].cpu;
         o->mem_bytes = items[i].mem;
     }
+    ReleaseSRWLockExclusive(&g_proc_lock);
     return take;
 }
 
@@ -251,9 +260,10 @@ int promenthus_host_stats(promenthus_host_stats_t* out) {
     return -4;
 }
 
-int promenthus_top_processes(promenthus_process_info_t* out, int max_count) {
+int promenthus_top_processes(promenthus_process_info_t* out, int max_count, int sort_by_memory) {
     (void)out;
     (void)max_count;
+    (void)sort_by_memory;
     return -4;
 }
 

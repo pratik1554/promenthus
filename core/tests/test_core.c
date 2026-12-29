@@ -1,0 +1,116 @@
+#include "promenthus.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static int failures = 0;
+
+#define CHECK(cond, msg)                                        \
+    do {                                                        \
+        if (!(cond)) {                                          \
+            printf("FAIL: %s (line %d)\n", msg, __LINE__);      \
+            failures++;                                         \
+        }                                                       \
+    } while (0)
+
+int main(void) {
+    double v = 0;
+    long long ts = 0;
+
+    CHECK(strncmp(promenthus_version(), "promenthus-core ", 16) == 0, "version string");
+
+    /* basics */
+    CHECK(promenthus_ingest_sample("t.a", 1.5, 100) == 0, "ingest ok");
+    CHECK(promenthus_query_last("t.a", &v, &ts) == 0, "query_last ok");
+    CHECK(v == 1.5 && ts == 100, "query_last values");
+
+    /* invalid names rejected */
+    CHECK(promenthus_ingest_sample("", 1, 1) == -1, "empty name rejected");
+    CHECK(promenthus_ingest_sample(NULL, 1, 1) == -1, "null name rejected");
+    char longname[200];
+    memset(longname, 'x', sizeof(longname) - 1);
+    longname[sizeof(longname) - 1] = 0;
+    CHECK(promenthus_ingest_sample(longname, 1, 1) == -1, "long name rejected");
+    CHECK(promenthus_query_last("missing.series", &v, &ts) == -3, "missing series -3");
+
+    /* batch is validated atomically: an invalid name rejects the whole batch */
+    int before = promenthus_series_count();
+    promenthus_sample_in_t bad[2] = {{"t.atomic.a", 1, 1}, {"", 2, 2}};
+    CHECK(promenthus_ingest_batch(bad, 2) == -1, "batch with invalid name rejected");
+    CHECK(promenthus_series_count() == before, "batch invalid atomic (no new series)");
+
+    /* same timestamp overwrites the last point instead of appending */
+    promenthus_sample_in_t dup[2] = {{"t.dup", 1.0, 50}, {"t.dup", 9.0, 50}};
+    CHECK(promenthus_ingest_batch(dup, 2) == 0, "duplicate batch ok");
+    promenthus_point_t pts[8];
+    int n = promenthus_query_range("t.dup", pts, 8);
+    CHECK(n == 1, "same ts does not append a second point");
+    CHECK(pts[0].value == 9.0, "same ts overwrites value");
+
+    /* ring growth 16 -> ... -> 256 and wrap-around */
+    for (int i = 0; i < 300; i++) {
+        promenthus_ingest_sample("t.wrap", (double)i, i);
+    }
+    promenthus_point_t big[300];
+    n = promenthus_query_range("t.wrap", big, 300);
+    CHECK(n == 256, "ring capped at 256 points");
+    CHECK(big[0].value == 44.0 && big[255].value == 299.0, "ring keeps newest 256 in order");
+
+    int small_n = promenthus_query_range("t.wrap", big, 5);
+    CHECK(small_n == 5, "range honours max_points");
+    CHECK(big[0].value == 295.0 && big[4].value == 299.0, "range returns the newest tail");
+
+    /* series listing */
+    CHECK(promenthus_series_count() >= 3, "series count");
+    char name[128];
+    CHECK(promenthus_series_name(0, name, sizeof(name)) == 0, "series_name(0) ok");
+    CHECK(name[0] != 0, "series_name non-empty");
+    CHECK(promenthus_series_name(99999, name, sizeof(name)) == -3, "series_name out of range -3");
+    CHECK(promenthus_series_name(-1, name, sizeof(name)) == -1, "series_name negative -1");
+
+    /* host telemetry sanity (first call warms CPU/disk deltas on both platforms) */
+    promenthus_host_stats_t hs;
+    int hrc = promenthus_host_stats(&hs);
+#ifdef _WIN32
+    CHECK(hrc == 0, "host_stats ok");
+    CHECK(hs.mem_total_bytes > 0, "host mem_total > 0");
+    CHECK(hs.mem_used_bytes <= hs.mem_total_bytes, "host mem_used <= total");
+    CHECK(hs.disk_total_bytes > 0, "host disk_total > 0");
+    int prc = promenthus_top_processes(NULL, 0, 0);
+    CHECK(prc == -1, "top_processes null rejected");
+#elif defined(__linux__)
+    CHECK(hrc == 0, "host_stats ok on linux");
+    CHECK(hs.cpu_percent >= 0.0 && hs.cpu_percent <= 100.0, "linux cpu_percent range");
+    CHECK(hs.mem_total_bytes > 0, "linux mem_total > 0");
+    CHECK(hs.mem_used_bytes <= hs.mem_total_bytes, "linux mem_used <= total");
+    CHECK(hs.mem_percent >= 0.0 && hs.mem_percent <= 100.0, "linux mem_percent range");
+    CHECK(hs.disk_total_bytes > 0, "linux disk_total > 0");
+    CHECK(hs.disk_percent >= 0.0 && hs.disk_percent <= 100.0, "linux disk_percent range");
+    CHECK(hs.disk_read_bps >= 0.0 && hs.disk_write_bps >= 0.0, "linux disk bps non-negative");
+    CHECK(hs.disk_read_iops >= 0.0 && hs.disk_write_iops >= 0.0, "linux disk iops non-negative");
+    int prc = promenthus_top_processes(NULL, 0, 0);
+    CHECK(prc == -1, "top_processes null rejected");
+#else
+    CHECK(hrc == -4, "host_stats unavailable on this platform");
+#endif
+
+#if defined(_WIN32) || defined(__linux__)
+    {
+        promenthus_process_info_t plist[16];
+        int pn = promenthus_top_processes(plist, 16, 1);
+        CHECK(pn > 0, "top_processes by memory returns entries");
+        int sorted_desc = 1;
+        for (int i = 1; i < pn; i++) {
+            if (plist[i].mem_bytes > plist[i - 1].mem_bytes) sorted_desc = 0;
+        }
+        CHECK(sorted_desc, "top_processes memory sort is descending");
+    }
+#endif
+
+    if (failures > 0) {
+        printf("%d C test failure(s)\n", failures);
+        return 1;
+    }
+    printf("all C tests passed\n");
+    return 0;
+}

@@ -21,6 +21,10 @@ if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
 cmake --build "$root\build"
 if ($LASTEXITCODE -ne 0) { throw "cmake build failed" }
 
+Write-Host "[core] Running C tests ..."
+ctest --test-dir "$root\build" --output-on-failure
+if ($LASTEXITCODE -ne 0) { throw "C tests failed" }
+
 Write-Host "[ui] Installing deps and compiling TypeScript ..."
 Push-Location "$root\ui"
 try {

@@ -161,8 +161,14 @@ export function createAlertsView(): View {
         summary: summaryIn.value.trim(),
         runbook: runbookIn.value.trim(),
       };
-      if (!Number.isFinite(payload.threshold)) {
+      if (thresholdIn.value.trim() === "" || !Number.isFinite(payload.threshold)) {
         toast("Threshold must be a number.", "error");
+        thresholdIn.focus();
+        return;
+      }
+      if (!Number.isFinite(payload.for_seconds) || payload.for_seconds < 0) {
+        toast("For (seconds) must be a non-negative number.", "error");
+        forIn.focus();
         return;
       }
       try {

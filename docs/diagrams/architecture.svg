@@ -76,10 +76,10 @@
 
   <!-- Win32 APIs -->
   <rect class="card" x="890" y="460" width="314" height="150" rx="14"/>
-  <text class="h" x="912" y="490">WIN32 APIS</text>
-  <text class="t" x="912" y="516" font-size="12">GetSystemTimes · GlobalMemoryStatusEx</text>
-  <text class="t" x="912" y="538" font-size="12">PDH PhysicalDisk counters</text>
-  <text class="t" x="912" y="560" font-size="12">GetDiskFreeSpaceEx · Toolhelp32 · PSAPI</text>
+  <text class="h" x="912" y="490">PLATFORM SAMPLERS</text>
+  <text class="t" x="912" y="516" font-size="12">Win32: GetSystemTimes · MemoryEx</text>
+  <text class="t" x="912" y="538" font-size="12">Win32: PDH · PSAPI · Toolhelp32</text>
+  <text class="t" x="912" y="560" font-size="12">Linux: /proc · statvfs</text>
 
   <!-- Arrows -->
   <line x1="326" y1="330" x2="428" y2="330" stroke="#5b8cff" stroke-width="2" marker-end="url(#arr)" marker-start="url(#arr)"/>
@@ -96,5 +96,5 @@
   <!-- Footer -->
   <text class="s" x="40" y="660">Browser ↔ API: JSON over HTTP/1.1 · same-origin enforced · optional token auth</text>
   <text class="s" x="40" y="682">Limits: 50k samples/request · body ≤ 16 MB · valid sample names [A-Za-z_:][A-Za-z0-9_.:-]{0,127} · finite values only</text>
-  <text class="s" x="1200" y="700" text-anchor="end">Promenthus v0.5.0</text>
+  <text class="s" x="1200" y="700" text-anchor="end">Promenthus v0.5.1</text>
 </svg>

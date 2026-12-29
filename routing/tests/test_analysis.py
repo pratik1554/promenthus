@@ -16,9 +16,14 @@ class AnalysisTest(unittest.TestCase):
         eta = linear_forecast(pts(range(10)), 19)
         self.assertAlmostEqual(eta, 10.0, places=3)
 
-    def test_forecast_flat_or_falling_returns_none(self):
+    def test_forecast_flat_or_wrong_direction_returns_none(self):
         self.assertIsNone(linear_forecast(pts([5] * 10), 90))
         self.assertIsNone(linear_forecast(pts(range(10, 0, -1)), 20))
+
+    def test_forecast_falling_trend_to_lower_threshold(self):
+        # values 10..6 over 4 s -> slope -1/s, target 5 -> eta 1 s
+        eta = linear_forecast(pts(range(10, 5, -1)), 5)
+        self.assertAlmostEqual(eta, 1.0, places=3)
 
     def test_forecast_below_min_points(self):
         self.assertIsNone(linear_forecast(pts([1, 2]), 10))

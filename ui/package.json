@@ -1,6 +1,6 @@
 {
   "name": "promenthus-ui",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "scripts": {
     "build": "tsc && node -e \"const fs=require('fs');for(const f of ['index.html','styles.css'])fs.copyFileSync('src/'+f,'dist/'+f)\""

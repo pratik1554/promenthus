@@ -3,6 +3,7 @@
 import argparse
 import hmac
 import json
+import logging
 import math
 import os
 import re
@@ -12,9 +13,12 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+
+logger = logging.getLogger("promenthus.api")
 
 from . import __version__
 from .analysis import percentile
@@ -67,6 +71,28 @@ _stats_lock = threading.Lock()
 _rules_lock = threading.Lock()
 _sim_lock = threading.Lock()
 _sim_active = {"cpu": False, "io": False}
+_series_cache = {"count": -1, "names": []}
+_series_cache_lock = threading.Lock()
+_metrics_cache = {"at": 0.0, "body": b""}
+_metrics_cache_lock = threading.Lock()
+
+
+def _all_series_names():
+    count = core.series_count()
+    with _series_cache_lock:
+        if _series_cache["count"] != count:
+            _series_cache["names"] = core.series()
+            _series_cache["count"] = count
+        return _series_cache["names"]
+
+
+def _prom_name(name):
+    clean = re.sub(r"[^a-zA-Z0-9_:]", "_", name)
+    if not clean or not re.match(r"[a-zA-Z_:]", clean[0]):
+        clean = "m_" + clean
+    if clean != name:
+        clean = f"{clean}_{zlib.crc32(name.encode('utf-8')) & 0xFFFFFFFF:08x}"
+    return clean
 
 
 def _bump(key, amount):
@@ -140,20 +166,30 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _serve_static(self, rel_path):
+    def _serve_static(self, rel_path, head_only=False):
         if rel_path in ("", "/"):
             rel_path = "/index.html"
         target = (UI_DIST / rel_path.lstrip("/")).resolve()
         if not target.is_relative_to(UI_DIST) or not target.is_file():
             self._send_json({"error": "not found"}, 404)
             return
+        stat = target.stat()
+        etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self._send_common_headers()
+            self.send_header("ETag", etag)
+            self.end_headers()
+            return
         body = target.read_bytes()
         self.send_response(200)
         self._send_common_headers()
+        self.send_header("ETag", etag)
         self.send_header("Content-Type", CONTENT_TYPES.get(target.suffix, "application/octet-stream"))
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if not head_only:
+            self.wfile.write(body)
 
     def _authorized(self):
         if not api_token:
@@ -220,7 +256,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/health":
-            self._send_json({"status": "ok", "time": time.time()})
+            self._get_health()
         elif path == "/api/version":
             self._send_json({"core": core.version(), "api": f"promenthus {__version__}"})
         elif path == "/api/stats":
@@ -256,6 +292,33 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._serve_static(path)
 
+    def do_HEAD(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path.startswith("/api/") or path == "/metrics":
+            self.send_response(405)
+            self._send_common_headers()
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self._serve_static(path, head_only=True)
+
+    def _get_health(self):
+        body = {"status": "ok", "time": time.time()}
+        if monitoring is not None:
+            h = monitoring.health()
+            body.update(
+                {
+                    "collector_enabled": h["collector_enabled"],
+                    "collector_running": h["collector_running"],
+                    "last_tick_age_seconds": h["last_tick_age_seconds"],
+                    "last_error": h["last_error"],
+                }
+            )
+            if h["degraded"]:
+                body["status"] = "degraded"
+        self._send_json(body)
+
     def _get_stats(self):
         with _stats_lock:
             counters = dict(_stats)
@@ -283,13 +346,11 @@ class Handler(BaseHTTPRequestHandler):
         if sort not in ("cpu", "memory"):
             self._send_json(*_error("sort must be 'cpu' or 'memory'"))
             return
-        procs = core.top_processes(64)
+        procs = core.top_processes(limit, sort_by_memory=(sort == "memory"))
         if procs is None:
             self._send_json(*_error("process telemetry unavailable", 503))
             return
-        if sort == "memory":
-            procs.sort(key=lambda p: p["mem_bytes"], reverse=True)
-        self._send_json({"processes": procs[:limit], "sort": sort})
+        self._send_json({"processes": procs, "sort": sort})
 
     def _get_suggest(self, query):
         series = query.get("series", [None])[0]
@@ -327,7 +388,7 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
         q = query.get("q", [""])[0].lower()
-        names = core.series()
+        names = _all_series_names()
         if q:
             names = [n for n in names if q in n.lower()]
         page = names[offset : offset + limit]
@@ -364,31 +425,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"name": name, "points": points})
 
     def _get_metrics(self):
-        def prom_name(name):
-            clean = re.sub(r"[^a-zA-Z0-9_:]", "_", name)
-            if not clean or not re.match(r"[a-zA-Z_:]", clean[0]):
-                clean = "m_" + clean
-            return clean
-
-        lines = [
-            "# HELP promenthus_series_count Number of active time series",
-            "# TYPE promenthus_series_count gauge",
-            f"promenthus_series_count {core.series_count()}",
-        ]
-        with _stats_lock:
-            counters = dict(_stats)
-        lines += [
-            "# TYPE promenthus_samples_ingested_total counter",
-            f"promenthus_samples_ingested_total {counters['samples_ingested']}",
-            "# TYPE promenthus_alerts_routed_total counter",
-            f"promenthus_alerts_routed_total {counters['alerts_routed']}",
-        ]
-        for name in core.series():
-            last = core.query_last(name)
-            if last is None:
-                continue
-            lines.append(f"{prom_name(name)} {last['value']}")
-        body = ("\n".join(lines) + "\n").encode("utf-8")
+        now = time.time()
+        with _metrics_cache_lock:
+            if now - _metrics_cache["at"] > 1.0:
+                _metrics_cache["body"] = _render_metrics()
+                _metrics_cache["at"] = now
+            body = _metrics_cache["body"]
         self.send_response(200)
         self._send_common_headers()
         self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
@@ -432,6 +474,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(*_error("not found", 404))
 
     def do_DELETE(self):
+        self.close_connection = True
         parsed = urlparse(self.path)
         if not self._authorized():
             self._send_json({"error": "unauthorized"}, 401)
@@ -457,7 +500,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             self._send_json(*_error(str(exc)))
             return
-        _bump("alerts_routed", len(results))
+        _bump("alerts_routed", sum(1 for r in results if r["routed"]))
         self._send_json({"results": results})
 
     def _post_samples(self):
@@ -512,6 +555,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(*_error(str(exc), 507))
             return
         _bump("samples_ingested", ingested)
+        if monitoring is not None:
+            try:
+                monitoring.evaluate_now()
+            except Exception:
+                logger.exception("rule evaluation after ingest failed")
         self._send_json({"ingested": ingested})
 
     # ---------- rules CRUD ----------
@@ -646,6 +694,28 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         print(f"[api] {self.address_string()} {fmt % args}")
+
+
+def _render_metrics():
+    lines = [
+        "# HELP promenthus_series_count Number of active time series",
+        "# TYPE promenthus_series_count gauge",
+        f"promenthus_series_count {core.series_count()}",
+    ]
+    with _stats_lock:
+        counters = dict(_stats)
+    lines += [
+        "# TYPE promenthus_samples_ingested_total counter",
+        f"promenthus_samples_ingested_total {counters['samples_ingested']}",
+        "# TYPE promenthus_alerts_routed_total counter",
+        f"promenthus_alerts_routed_total {counters['alerts_routed']}",
+    ]
+    for name in _all_series_names():
+        last = core.query_last(name)
+        if last is None:
+            continue
+        lines.append(f"{_prom_name(name)} {last['value']}")
+    return ("\n".join(lines) + "\n").encode("utf-8")
 
 
 def _spawn_cpu_burner(seconds):

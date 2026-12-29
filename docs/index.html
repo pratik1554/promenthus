@@ -152,7 +152,7 @@
     <a class="nav-link" href="#security">Security</a>
     <a class="nav-link" href="#testing">Build &amp; tests</a>
     <a class="nav-link" href="#roadmap">Roadmap</a>
-    <div class="side-foot">promenthus-core 0.5.0 · API v0.5.0</div>
+    <div class="side-foot">promenthus-core 0.5.1 · API v0.5.1</div>
   </nav>
 
   <main>
@@ -168,13 +168,13 @@
         <span class="badge b-blue">C99 core · &lt;4 KB max per series</span>
         <span class="badge b-cyan">Python 3.11+ · stdlib-only</span>
         <span class="badge b-violet">TypeScript UI · zero deps</span>
-        <span class="badge b-green">60 automated tests</span>
+        <span class="badge b-green">73 Python + C tests</span>
       </div>
       <div class="grid-3" style="margin-top: 22px;">
         <div class="card">
           <div class="kpi-label">CORE</div>
-          <div class="kpi-value">promenthus-core.dll</div>
-          <p class="muted" style="margin: 6px 0 0; font-size: 13px;">FNV-1a hash table (100k series), lazy ring buffers 16 → 256 points, RW locks, batch ingest, Win32 host + process samplers.</p>
+          <div class="kpi-value">C core library</div>
+          <p class="muted" style="margin: 6px 0 0; font-size: 13px;">FNV-1a hash table (100k series), lazy ring buffers 16 → 256 points, RW locks, batch ingest, cross-platform host + process samplers.</p>
         </div>
         <div class="card">
           <div class="kpi-label">ROUTING</div>
@@ -201,17 +201,21 @@
 <pre><code>promenthus/
 ├── core/
 │   ├── include/promenthus.h     C ABI
-│   └── src/core.c, collector.c  engine + Win32 samplers
+│   ├── src/core.c               engine
+│   ├── src/collector.c          Win32 samplers
+│   ├── src/collector_linux.c    Linux /proc samplers
+│   └── tests/test_core.c        C harness (ctest)
 ├── routing/
 │   ├── promenthus/              api, collector, rules,
 │   │                            analysis, router, binding
 │   ├── rules.json               alert rules (+runbooks)
 │   ├── receivers.json           receivers (+webhooks)
-│   └── tests/                   60 unittest tests
+│   └── tests/                   73 unittest tests
 ├── ui/src/                      main.ts, views/, styles.css
-├── scripts/build.ps1, dev.ps1
+├── scripts/ + build/dev .cmd    platform build & run scripts
 ├── docs/                        this site + diagrams +
 │                                screenshots
+├── .github/workflows/ci.yml     CI on Windows &amp; Ubuntu
 └── CMakeLists.txt</code></pre>
         </div>
         <div class="card">
@@ -311,7 +315,7 @@
         <table>
           <thead><tr><th>Endpoint</th><th>Description</th></tr></thead>
           <tbody>
-            <tr><td><code>GET /api/health</code></td><td>API health check</td></tr>
+            <tr><td><code>GET /api/health</code></td><td>API health check with collector liveness and last-tick age</td></tr>
             <tr><td><code>GET /api/version</code></td><td>Python API + C core version strings</td></tr>
             <tr><td><code>GET /api/stats</code></td><td>Series count, samples ingested, alerts routed, uptime, versions</td></tr>
             <tr><td><code>GET /api/host</code></td><td>Latest host snapshot (CPU, memory, disk I/O, disk space) + collector state</td></tr>
@@ -370,25 +374,32 @@ curl -X POST http://127.0.0.1:8300/api/silences \
       <h2>Build &amp; tests</h2>
       <div class="grid-2">
         <div class="card">
-          <h3>Prerequisites (Windows)</h3>
+          <h3>Platforms</h3>
           <p class="pill-list">
-            <span class="chip">winget install LLVM.LLVM</span>
-            <span class="chip">winget install Kitware.CMake</span>
-            <span class="chip">winget install Ninja-build.Ninja</span>
-            <span class="chip">Python 3.11+</span>
-            <span class="chip">Node.js</span>
+            <span class="chip">Ubuntu 24.04 · apt: build-essential cmake ninja-build python3 nodejs npm</span>
+            <span class="chip">Windows 10/11 · winget: LLVM.LLVM Kitware.CMake Ninja-build.Ninja</span>
+            <span class="chip">Windows Server 2019+ · choco: llvm cmake ninja python nodejs-lts</span>
           </p>
+          <p class="faint" style="margin-top: 8px;">Same C ABI, API and UI on both platforms — collectors differ: Win32 (PDH, PSAPI, Toolhelp32) on Windows; /proc + statvfs on Linux.</p>
         </div>
         <div class="card">
-          <h3>Commands</h3>
-<pre><code>.\scripts\build.ps1     # build core DLL + UI
-.\scripts\dev.ps1       # build + start API on :8300
+          <h3>Commands — Ubuntu 24.04</h3>
+<pre><code>bash scripts/build.sh   # libpromenthus-core.so + ctest + UI
+bash scripts/dev.sh     # build + start API on :8300
+
+cd routing
+python3 -m unittest discover -s tests -t . -v</code></pre>
+        </div>
+        <div class="card">
+          <h3>Commands — Windows / Windows Server</h3>
+<pre><code>.\build.cmd           # promenthus-core.dll + ctest + UI
+.\dev.cmd             # build + start API on :8300
 
 cd routing
 python -m unittest discover -s tests -t . -v</code></pre>
         </div>
       </div>
-      <p class="faint" style="margin-top: 10px;">60 tests cover storage, API, validation, security hardening, rules CRUD, silences, webhooks, analysis and collector behaviour.</p>
+      <p class="faint" style="margin-top: 10px;">73 Python tests + a C harness (ctest) cover storage, API, validation, security hardening, rules CRUD, silences, webhooks, analysis and collector behaviour. CI matrix: windows-latest + ubuntu-24.04.</p>
     </section>
 
     <section id="roadmap">
@@ -405,7 +416,7 @@ python -m unittest discover -s tests -t . -v</code></pre>
     </section>
 
     <footer class="page">
-      Promenthus v0.5.0 — generated documentation · open <code>docs/index.html</code> in any browser (no server required) · Licensed under the <a href="../LICENSE">Apache License 2.0</a>.
+      Promenthus v0.5.1 — generated documentation · open <code>docs/index.html</code> in any browser (no server required) · Licensed under the <a href="../LICENSE">Apache License 2.0</a>.
     </footer>
   </main>
 </div>

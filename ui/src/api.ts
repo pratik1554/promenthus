@@ -171,8 +171,30 @@ export class ApiError extends Error {
   }
 }
 
+const TOKEN_KEY = "promenthus.token";
+
+export function getToken(): string {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setToken(token: string): void {
+  try {
+    if (token) sessionStorage.setItem(TOKEN_KEY, token);
+    else sessionStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, init);
+  const headers = new Headers(init?.headers);
+  const token = getToken();
+  if (token) headers.set("X-Promenthus-Token", token);
+  const res = await fetch(path, { ...init, headers });
   let data: unknown = null;
   try {
     data = await res.json();

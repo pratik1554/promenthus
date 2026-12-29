@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build C core + UI (runs C tests via ctest)
+        shell: powershell
+        run: .\scripts\build.ps1
+
+      - name: Python tests
+        shell: powershell
+        working-directory: routing
+        run: python -m unittest discover -s tests -t . -v
+
+  build-test-ubuntu:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build python3 nodejs npm
+
+      - name: Build C core + C tests + UI
+        run: bash scripts/build.sh
+
+      - name: Python tests
+        working-directory: routing
+        run: python3 -m unittest discover -s tests -t . -v

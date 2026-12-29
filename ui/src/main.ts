@@ -1,4 +1,4 @@
-import { api, type RuleState } from "./api.js";
+import { ApiError, api, getToken, setToken, type RuleState } from "./api.js";
 import { h, toast } from "./dom.js";
 import { formatValue } from "./format.js";
 import { icon } from "./icons.js";
@@ -27,6 +27,51 @@ let tickTimer: number | null = null;
 let refreshMs = 2000;
 let connected: boolean | null = null;
 let notifiedFiring: Set<string> | null = null;
+let ticking = false;
+let authWarned = false;
+
+function openTokenModal(): void {
+  const overlay = h("div", { class: "modal-overlay", role: "dialog", "aria-modal": "true", "aria-label": "API token" });
+  const close = () => {
+    window.removeEventListener("keydown", onKey);
+    overlay.remove();
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === "Escape") close();
+  };
+  window.addEventListener("keydown", onKey);
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay) close();
+  });
+
+  const input = h("input", { type: "password", placeholder: "X-Promenthus-Token value", autocomplete: "off" });
+  input.value = getToken();
+  const saveBtn = h("button", { class: "btn btn-primary", type: "submit" }, "Save token");
+  const clearBtn = h("button", { class: "btn btn-ghost", type: "button" }, "Clear");
+  clearBtn.addEventListener("click", () => {
+    setToken("");
+    toast("API token cleared", "success");
+    close();
+    void tick();
+  });
+  const form = h(
+    "form",
+    { onsubmit: (e: Event) => {
+        e.preventDefault();
+        setToken(input.value.trim());
+        toast(input.value.trim() ? "API token saved for this session" : "API token cleared", "success");
+        close();
+        void tick();
+      } },
+    h("label", { class: "field-label" }, "Token (stored in sessionStorage, sent as X-Promenthus-Token)", input),
+    h("div", { class: "row-actions" }, clearBtn, saveBtn),
+  );
+  overlay.append(
+    h("div", { class: "modal" }, h("div", { class: "modal-head" }, h("h3", {}, "API token"), h("button", { class: "icon-btn", type: "button", "aria-label": "Close", onclick: close }, "✕")), form),
+  );
+  document.body.append(overlay);
+  input.focus();
+}
 
 function setConnected(ok: boolean): void {
   if (connected === ok) return;
@@ -104,23 +149,34 @@ function renderRoute(): void {
 }
 
 async function tick(): Promise<void> {
+  if (ticking) return;
+  ticking = true;
   try {
-    await api.health();
-    setConnected(true);
-  } catch {
-    setConnected(false);
-    return;
-  }
-  try {
-    await currentView?.refresh();
-  } catch {
-    /* view-level errors are handled inside each view */
-  }
-  try {
-    const active = await api.activeAlerts();
-    updateAlertIndicator(active.rules);
-  } catch {
-    /* ignore */
+    try {
+      await api.health();
+      setConnected(true);
+      authWarned = false;
+    } catch (err) {
+      setConnected(false);
+      if (err instanceof ApiError && err.status === 401 && !authWarned) {
+        authWarned = true;
+        toast("API token required — click the key icon and enter it.", "error");
+      }
+      return;
+    }
+    try {
+      await currentView?.refresh();
+    } catch {
+      /* view-level errors are handled inside each view */
+    }
+    try {
+      const active = await api.activeAlerts();
+      updateAlertIndicator(active.rules);
+    } catch {
+      /* ignore */
+    }
+  } finally {
+    ticking = false;
   }
 }
 
@@ -136,6 +192,12 @@ function init(): void {
   if (refreshNow) {
     refreshNow.append(icon("refresh", 15));
     refreshNow.addEventListener("click", () => void tick());
+  }
+
+  const tokenBtn = document.getElementById("token-btn");
+  if (tokenBtn) {
+    tokenBtn.append(icon("key", 15));
+    tokenBtn.addEventListener("click", () => openTokenModal());
   }
 
   const select = document.getElementById("refresh-interval") as HTMLSelectElement | null;

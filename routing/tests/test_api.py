@@ -544,7 +544,8 @@ class ApiTest(unittest.TestCase):
             m.engine = RuleEngine(
                 [Rule("WebhookAlways", "host.cpu.usage", ">=", 0, 0, "critical", "always fires")]
             )
-            m.tick()
+            m.tick()  # warm-up tick: CPU/PDH deltas initialise, nothing ingested
+            m.tick()  # real sample ingested, rule fires, webhook dispatched
             deadline = time.time() + 3
             deliveries = []
             while time.time() < deadline:
@@ -559,6 +560,252 @@ class ApiTest(unittest.TestCase):
         finally:
             hook.shutdown()
             hook.server_close()
+
+    # ---------- P0 fix regressions ----------
+
+    def test_health_reports_collector_state(self):
+        def got_tick():
+            status, body = self.request("/api/health")
+            return body if status == 200 and body.get("last_tick_age_seconds") is not None else None
+
+        body = self._wait_for(got_tick)
+        self.assertIsNotNone(body)
+        self.assertEqual(body["status"], "ok")
+        self.assertTrue(body["collector_running"])
+        self.assertIsNone(body["last_error"])
+        self.assertIsInstance(body["last_tick_age_seconds"], (int, float))
+
+    def test_rule_on_custom_series_fires_on_ingest(self):
+        from promenthus.rules import load_rules
+
+        original = api.RULES_PATH.read_text(encoding="utf-8")
+        try:
+            rule = {
+                "name": "TestCustomSeries",
+                "series": "test.custom.series",
+                "op": ">=",
+                "threshold": 10,
+                "for_seconds": 0,
+                "severity": "warning",
+                "summary": "custom series high",
+                "runbook": "",
+            }
+            status, _ = self.request("/api/rules", "POST", rule)
+            self.assertEqual(status, 201)
+            status, _ = self.request("/api/samples", "POST", {"name": "test.custom.series", "value": 25})
+            self.assertEqual(status, 200)
+            _, active = self.request("/api/alerts/active")
+            r = next(r for r in active["rules"] if r["name"] == "TestCustomSeries")
+            self.assertEqual(r["state"], "firing")
+            self.assertEqual(r["value"], 25.0)
+
+            self.request("/api/samples", "POST", {"name": "test.custom.series", "value": 1})
+            _, active = self.request("/api/alerts/active")
+            self.assertEqual(
+                next(r for r in active["rules"] if r["name"] == "TestCustomSeries")["state"], "ok"
+            )
+            events = [e for e in active["events"] if e["rule"] == "TestCustomSeries"]
+            self.assertEqual([e["type"] for e in events[:2]], ["resolved", "firing"])
+        finally:
+            api.RULES_PATH.write_text(original, encoding="utf-8")
+            api.monitoring.update_rules(load_rules())
+
+    def test_rule_metadata_edit_preserves_firing_state(self):
+        from promenthus.rules import load_rules
+
+        original = api.RULES_PATH.read_text(encoding="utf-8")
+        try:
+            rule = {
+                "name": "TestCarryState",
+                "series": "test.carry.series",
+                "op": ">=",
+                "threshold": 5,
+                "for_seconds": 0,
+                "severity": "warning",
+                "summary": "v1",
+                "runbook": "",
+            }
+            self.request("/api/rules", "POST", rule)
+            self.request("/api/samples", "POST", {"name": "test.carry.series", "value": 9})
+            _, active = self.request("/api/alerts/active")
+            self.assertEqual(len([e for e in active["events"] if e["rule"] == "TestCarryState"]), 1)
+
+            status, _ = self.request(
+                "/api/rules/TestCarryState",
+                "PUT",
+                dict(rule, severity="critical", summary="v2", runbook="docs only"),
+            )
+            self.assertEqual(status, 200)
+            _, active = self.request("/api/alerts/active")
+            r = next(r for r in active["rules"] if r["name"] == "TestCarryState")
+            self.assertEqual(r["state"], "firing")
+            self.assertEqual(r["severity"], "critical")
+
+            # another above-threshold sample must NOT produce a duplicate firing event
+            self.request("/api/samples", "POST", {"name": "test.carry.series", "value": 10})
+            _, active = self.request("/api/alerts/active")
+            self.assertEqual(len([e for e in active["events"] if e["rule"] == "TestCarryState"]), 1)
+        finally:
+            api.RULES_PATH.write_text(original, encoding="utf-8")
+            api.monitoring.update_rules(load_rules())
+
+    def test_out_of_order_and_duplicate_timestamps(self):
+        batch = [
+            {"name": "test.order", "value": 3, "ts": 300},
+            {"name": "test.order", "value": 1, "ts": 100},
+            {"name": "test.order", "value": 2, "ts": 200},
+            {"name": "test.order", "value": 9, "ts": 200},
+        ]
+        status, _ = self.request("/api/samples", "POST", batch)
+        self.assertEqual(status, 200)
+        status, body = self.request("/api/query?name=test.order&limit=10")
+        self.assertEqual(status, 200)
+        points = body["points"]
+        self.assertEqual([p["ts"] for p in points], [100, 200, 300])
+        self.assertEqual([p["value"] for p in points], [1.0, 9.0, 3.0])
+
+    def test_static_etag_and_304(self):
+        if not (REPO_ROOT / "ui" / "dist" / "index.html").is_file():
+            self.skipTest("ui/dist not built")
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/") as res:
+            etag = res.headers.get("ETag")
+            self.assertIsNotNone(etag)
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/", headers={"If-None-Match": etag})
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req)
+        self.assertEqual(ctx.exception.code, 304)
+
+    def test_prometheus_names_do_not_collide(self):
+        self.assertNotEqual(api._prom_name("a.b"), api._prom_name("a_b"))
+        self.assertEqual(api._prom_name("plain_name"), "plain_name")
+        self.assertTrue(api._prom_name("host.cpu.usage").startswith("host_cpu_usage_"))
+
+    def test_rules_file_watch_reloads(self):
+        import os
+        from promenthus.rules import load_rules
+
+        original = api.RULES_PATH.read_text(encoding="utf-8")
+        try:
+            data = json.loads(original)
+            data.append(
+                {
+                    "name": "TestFileWatch",
+                    "series": "test.watch.series",
+                    "op": ">=",
+                    "threshold": 1,
+                    "for_seconds": 0,
+                    "severity": "warning",
+                    "summary": "",
+                    "runbook": "",
+                }
+            )
+            api.RULES_PATH.write_text(json.dumps(data), encoding="utf-8")
+            st = api.RULES_PATH.stat()
+            os.utime(api.RULES_PATH, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+            api.monitoring._check_config_reload()
+            _, active = self.request("/api/alerts/active")
+            self.assertIn("TestFileWatch", [r["name"] for r in active["rules"]])
+        finally:
+            api.RULES_PATH.write_text(original, encoding="utf-8")
+            st = api.RULES_PATH.stat()
+            os.utime(api.RULES_PATH, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+            api.monitoring._check_config_reload()
+            api.monitoring.update_rules(load_rules())
+
+    def test_duplicate_rule_names_rejected_on_load(self):
+        from promenthus.rules import load_rules
+
+        path = api.RULES_PATH.with_suffix(".dup-test.json")
+        try:
+            rule = {
+                "name": "DupRule",
+                "series": "test.dup.series",
+                "op": ">=",
+                "threshold": 1,
+                "for_seconds": 0,
+                "severity": "warning",
+                "summary": "",
+                "runbook": "",
+            }
+            path.write_text(json.dumps([rule, rule]), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_rules(path)
+        finally:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+    # ---------- review pass regressions ----------
+
+    def test_processes_memory_sort_is_globally_descending(self):
+        status, body = self.request("/api/processes?limit=10&sort=memory")
+        self.assertEqual(status, 200)
+        procs = body["processes"]
+        self.assertLessEqual(len(procs), 10)
+        for i in range(1, len(procs)):
+            self.assertGreaterEqual(procs[i - 1]["mem_bytes"], procs[i]["mem_bytes"])
+
+    def test_alerts_routed_counter_only_counts_matched_alerts(self):
+        from promenthus.router import Receiver, Router
+
+        saved_router = api.router
+        try:
+            api.router = Router([Receiver("only-critical", {"severity": "critical"})])
+            with api._stats_lock:
+                before = api._stats["alerts_routed"]
+            status, body = self.request("/api/alerts", "POST", {"labels": {"severity": "info"}})
+            self.assertEqual(status, 200)
+            self.assertFalse(body["results"][0]["routed"])
+            with api._stats_lock:
+                after_unmatched = api._stats["alerts_routed"]
+            self.assertEqual(after_unmatched, before)
+
+            status, _ = self.request("/api/alerts", "POST", {"labels": {"severity": "critical"}})
+            self.assertEqual(status, 200)
+            with api._stats_lock:
+                after_matched = api._stats["alerts_routed"]
+            self.assertEqual(after_matched, before + 1)
+        finally:
+            api.router = saved_router
+
+    def test_delete_closes_connection_without_desync(self):
+        import socket
+
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=3)
+        try:
+            s.sendall(
+                b"DELETE /api/silences/NoSuchRule HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\n"
+                b"garbage"
+                b"GET /api/health HTTP/1.1\r\nHost: localhost\r\n\r\n"
+            )
+            data = b""
+            while True:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            self.assertEqual(data.count(b"HTTP/1.1"), 1, data[:200])
+        finally:
+            s.close()
+
+    def test_binding_env_core_path_override(self):
+        import os
+        from promenthus.binding import load_core
+
+        dll = REPO_ROOT / "build" / "promenthus-core.dll"
+        if not dll.is_file():
+            self.skipTest("dll not in build/")
+        saved = os.environ.get("PROMENTHUS_CORE_PATH")
+        try:
+            os.environ["PROMENTHUS_CORE_PATH"] = str(dll)
+            c = load_core()
+            self.assertTrue(c.version().startswith("promenthus-core"))
+        finally:
+            if saved is None:
+                os.environ.pop("PROMENTHUS_CORE_PATH", None)
+            else:
+                os.environ["PROMENTHUS_CORE_PATH"] = saved
 
 
 if __name__ == "__main__":

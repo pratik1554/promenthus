@@ -1,0 +1,77 @@
+# Changelog
+
+All notable changes to Promenthus are documented here. The format is loosely based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
+
+## [0.5.1] — 2026-12-29
+
+### Added
+
+- Native **Linux (Ubuntu 24.04) samplers** in `core/src/collector_linux.c`: CPU (`/proc/stat`),
+  memory (`/proc/meminfo`), disk I/O (`/proc/diskstats` over `/sys/block` whole disks), root disk
+  space (`statvfs`), and top processes (`/proc/<pid>`). Library builds as `libpromenthus-core.so`.
+- Linux build scripts `scripts/build.sh` and `scripts/dev.sh`; CI matrix job `build-test-ubuntu`
+  (`ubuntu-24.04`) alongside `build-test-windows` (`windows-latest`).
+- C test harness `core/tests/test_core.c` wired into CMake/CTest and both build scripts.
+- Dashboard **token settings modal** (topbar key icon) storing the token in `sessionStorage`
+  and sending `X-Promenthus-Token` on every request.
+- Rule evaluation on **ingest** and across **all rule series** (not only collector series), plus
+  stale-series auto-resolution (5× collector interval without fresh samples).
+- `rules.json` and `receivers.json` mtime file watching for hand-edited config hot reload.
+- HTTP `ETag` / `304` caching and `HEAD` support for static files; `PROMENTHUS_CORE_PATH` override.
+
+### Changed
+
+- `/api/health` reports collector liveness, last tick age and last error (`ok` / `degraded`).
+- Ring queries return timestamp-sorted, timestamp-deduplicated points; duplicate `ts` overwrites.
+- Rule metadata-only edits preserve state (covered by regression tests).
+- Falling-trend forecasts support lower-bound (`<` / `<=`) thresholds.
+
+### Fixed
+
+- Silent rule failures on custom series or with `--no-collector`.
+- Data race in `promenthus_top_processes` (now locked) and wrong `sort=memory` results (sorted
+  across all processes in C before slicing).
+- Fake 0 CPU / PDH warm-up samples poisoning ring history.
+- Bare `except: pass` in collector loop (replaced with logging + `last_error`).
+- `alerts_routed` counting unmatched `/api/alerts` payloads (and missing host alerts without webhooks).
+- HTTP/1.1 keep-alive desync on `DELETE` requests with bodies.
+- PowerShell `Restricted` execution policy blocking `.ps1` scripts → root `build.cmd` / `dev.cmd`.
+- Prometheus name sanitization collisions (`a.b` vs `a_b`), stale rule silences after rule deletion,
+  overlapping UI refresh ticks, `rules.json` duplicate names accepted on load.
+
+## [0.5.0] — 2026-12-29
+
+- Predictive limit forecasting (`eta_seconds` on gauges + Forecast banners).
+- Top-processes table with CPU / memory toggle (Win32 Toolhelp32 + PSAPI).
+- Prometheus `/metrics` text exposition endpoint.
+- Chart explorer modal with threshold overlays and normalized compare.
+- Anomaly detection (3σ z-score) and `p95` threshold suggestions.
+- Rules CRUD API + UI editor, runbooks, silences, and webhook delivery with delivery log.
+- Bounded load simulator (`POST /api/simulate`) for demos.
+- Security hardening: Origin/Content-Type checks, strict sample validation, HTTP/1.1 desync guards,
+  socket timeouts, 64-thread cap, CSP/security headers, 100k series cap and lazy rings.
+
+## [0.4.0] — 2026-12-29
+
+- Live host telemetry (Win32 CPU/memory/PDH disk I/O/disk space) via native collector.
+- Threshold rule engine with `ok → pending → firing → resolved` states (`rules.json`).
+- Host dashboard page with gauges and threshold markers; Resource limits table on Alerts page.
+- Firing notifications (sidebar badge + toasts).
+
+## [0.3.0] — 2026-12-29
+
+- Scalable core: FNV-1a hash-table series index, dynamic per-series ring buffers, RW locks, batch-ingest ABI.
+- HTTP/1.1 keep-alive, paginated `/api/series` and `/api/stats`.
+- Enterprise UI redesign: dark design system, sidebar shell, Overview / Metrics / Alerts views.
+
+## [0.2.0] — 2026-12-29
+
+- Ring-buffer history and timestamps in C, ingest/query/series API endpoints, receiver config.
+
+## [0.1.0] — 2026-12-29
+
+- Initial three-layer skeleton (C core DLL, Python ctypes routing + HTTP API, TypeScript dashboard).
+
+[0.5.1]: https://github.com/pratik1554/promenthus
+[0.5.0]: https://github.com/pratik1554/promenthus

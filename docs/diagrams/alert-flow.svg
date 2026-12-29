@@ -115,5 +115,5 @@
   <!-- Footer -->
   <text class="s" x="40" y="530">Firing events carry: rule, severity, summary, runbook, value, threshold, op, receivers, silenced flag, timestamp</text>
   <text class="s" x="40" y="552">Webhook payload: JSON POST · timeout 3 s · delivery log keeps last 20 attempts (status or error)</text>
-  <text class="s" x="1200" y="600" text-anchor="end">Promenthus v0.5.0</text>
+  <text class="s" x="1200" y="600" text-anchor="end">Promenthus v0.5.1</text>
 </svg>
