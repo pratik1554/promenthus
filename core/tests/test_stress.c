@@ -136,7 +136,7 @@ int main(void) {
     for (int i = 0; i < SAMPLERS; i++) handles[WRITERS + READERS + i] = CreateThread(NULL, 0, win_sampler, &args[WRITERS + READERS + i], 0, NULL);
     Sleep(2500);
     for (int i = 0; i < TOTAL_THREADS; i++) {
-        args[i].stop = 1;
+        __atomic_store_n(&args[i].stop, 1, __ATOMIC_RELAXED);
         WaitForSingleObject(handles[i], 10000);
         CloseHandle(handles[i]);
     }
@@ -147,7 +147,7 @@ int main(void) {
     for (int i = 0; i < SAMPLERS; i++) pthread_create(&handles[WRITERS + READERS + i], NULL, posix_sampler, &args[WRITERS + READERS + i]);
     msleep(2500);
     for (int i = 0; i < TOTAL_THREADS; i++) {
-        args[i].stop = 1;
+        __atomic_store_n(&args[i].stop, 1, __ATOMIC_RELAXED);
         pthread_join(handles[i], NULL);
     }
 #endif

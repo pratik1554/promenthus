@@ -13,3 +13,5 @@ routing/data/
 .env
 
 build-*/
+.coverage
+coverage-html/
