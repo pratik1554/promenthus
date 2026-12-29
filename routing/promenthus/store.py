@@ -118,13 +118,13 @@ class Store:
         return len(rows)
 
     def range_query(self, series, since_ts, until_ts=None, max_points=240):
-        """Return (points oldest-first, source_label) from raw samples or 1m rollups."""
+        """Return (points oldest-first, source_label). Points carry value (mean), min, max, ts."""
         if self._closed:
             return [], "closed"
         until_ts = time.time() if until_ts is None else float(until_ts)
         span = until_ts - since_ts
         max_points = max(1, int(max_points))
-        points = []
+        items = []  # (ts, value, min, max, sum, n)
         if span <= RAW_RETENTION_SECONDS:
             source = "samples"
             with self._lock:
@@ -132,32 +132,42 @@ class Store:
                     "SELECT ts, value FROM samples WHERE series=? AND ts>=? AND ts<=? ORDER BY ts ASC",
                     (series, int(since_ts), int(until_ts)),
                 ).fetchall()
-            points = [{"value": float(v), "ts": int(t)} for t, v in rows]
+            items = [(int(t), float(v), float(v), float(v), float(v), 1) for t, v in rows]
         else:
             source = "rollups"
             bucket_min = int(since_ts // ROLLUP_RESOLUTION) * ROLLUP_RESOLUTION
             with self._lock:
                 rows = self._conn.execute(
-                    "SELECT bucket_ts, v_sum, n FROM rollups "
+                    "SELECT bucket_ts, v_sum, n, v_min, v_max FROM rollups "
                     "WHERE series=? AND bucket_ts>=? AND bucket_ts<=? AND resolution=? "
                     "ORDER BY bucket_ts ASC",
                     (series, bucket_min, int(until_ts), ROLLUP_RESOLUTION),
                 ).fetchall()
-            points = [{"value": v_sum / n, "ts": int(bts)} for bts, v_sum, n in rows if n]
-        return self._decimate(points, max_points), source
+            items = [
+                (int(bts), (v_sum / n), float(vmin), float(vmax), float(v_sum), int(n))
+                for bts, v_sum, n, vmin, vmax in rows
+                if n
+            ]
+        return self._decimate(items, max_points), source
 
     @staticmethod
-    def _decimate(points, max_points):
-        if max_points <= 0 or len(points) <= max_points:
-            return points
+    def _decimate(items, max_points):
+        """Reduce (ts, value, min, max, sum, n) rows to max_points, preserving extrema."""
+        if max_points <= 0 or len(items) <= max_points:
+            return [{"value": v, "min": mn, "max": mx, "ts": ts} for ts, v, mn, mx, _, _ in items]
         out = []
-        n = len(points)
+        n = len(items)
         for i in range(max_points):
-            chunk = points[(i * n) // max_points : ((i + 1) * n) // max_points]
-            if chunk:
-                mean_v = sum(p["value"] for p in chunk) / len(chunk)
-                mean_t = int(chunk[len(chunk) // 2]["ts"])
-                out.append({"value": mean_v, "ts": mean_t})
+            chunk = items[(i * n) // max_points : ((i + 1) * n) // max_points]
+            if not chunk:
+                continue
+            total_sum = sum(c[4] for c in chunk)
+            total_n = sum(c[5] for c in chunk)
+            mean_v = total_sum / total_n if total_n else 0.0
+            mean_t = int(chunk[len(chunk) // 2][0])
+            mn = min(c[2] for c in chunk)
+            mx = max(c[3] for c in chunk)
+            out.append({"value": mean_v, "min": mn, "max": mx, "ts": mean_t})
         return out
 
     def prune(self, now=None):

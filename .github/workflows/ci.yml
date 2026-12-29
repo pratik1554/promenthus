@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build C core + UI (runs C tests via ctest)
+      - name: Build C core + UI (runs C + stress tests via ctest)
         shell: powershell
         run: .\scripts\build.ps1
 
@@ -33,3 +33,64 @@ jobs:
       - name: Python tests
         working-directory: routing
         run: python3 -m unittest discover -s tests -t . -v
+
+      - name: Native benchmark smoke test
+        run: ./build/promenthus-bench > native_bench_smoke.json && head -c 400 native_bench_smoke.json
+
+      - name: Upload native benchmark smoke JSON
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-benchmark-smoke
+          path: native_bench_smoke.json
+
+  sanitizers-asan-ubsan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build
+      - name: Build C tests with AddressSanitizer + UndefinedBehaviorSanitizer
+        run: |
+          cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER=clang -DPROMENTHUS_SANITIZE=address,undefined
+          cmake --build build-asan
+      - name: Run C harness + concurrency stress test under ASan/UBSan
+        run: ctest --test-dir build-asan --output-on-failure
+
+  thread-sanitizer:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build
+      - name: Allow TSan shadow memory mappings on hosted runner
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+      - name: Build and run C concurrency tests under ThreadSanitizer
+        run: |
+          cmake -S . -B build-tsan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER=clang -DPROMENTHUS_SANITIZE=thread
+          cmake --build build-tsan
+          ctest --test-dir build-tsan --output-on-failure
+
+  coverage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Python and coverage.py (dev-only dependency)
+        run: |
+          sudo apt-get update && sudo apt-get install -y python3 python3-pip build-essential cmake ninja-build
+          python3 -m pip install --break-system-packages coverage
+      - name: Build C core for tests
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
+      - name: Run Python tests under coverage
+        working-directory: routing
+        run: |
+          python3 -m coverage run --source=promenthus -m unittest discover -s tests -t .
+          python3 -m coverage report --fail-under=65
+          python3 -m coverage html -o coverage-html
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-coverage-html
+          path: routing/coverage-html

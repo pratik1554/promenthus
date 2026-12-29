@@ -20,7 +20,7 @@ static void unlock_write(void) { pthread_rwlock_unlock(&g_lock); }
 #endif
 
 #ifndef PROMENTHUS_VERSION
-#define PROMENTHUS_VERSION "0.6.0"
+#define PROMENTHUS_VERSION "0.7.0"
 #endif
 
 #define INITIAL_BUCKETS 256

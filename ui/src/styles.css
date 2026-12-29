@@ -1139,6 +1139,15 @@ select {
   display: block;
 }
 
+.chart-band {
+  fill: rgba(56, 189, 248, 0.16);
+  stroke: none;
+}
+
+.swatch.band {
+  background: rgba(56, 189, 248, 0.35);
+}
+
 .chart-grid {
   stroke: rgba(148, 163, 200, 0.12);
   stroke-width: 1;

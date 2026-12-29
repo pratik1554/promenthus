@@ -3,6 +3,35 @@
 All notable changes to Promenthus are documented here. The format is loosely based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.7.0] — 2026-12-29
+
+### Added
+
+- **Reproducible benchmark suite (`benchmarks/`)**: native C benchmark (`benchmarks/bench_core.c` emitting
+  JSON), plus stdlib benchmarks for ctypes bindings, SQLite persistence, HTTP API at 1/10/50/100 clients
+  (keep-alive, latency percentiles, RPS) and an idle CPU/RSS stability script. `benchmarks/run_all.py`
+  records hardware specs, writes `benchmarks/results/latest.json` and generates SVG charts into
+  `benchmarks/results/` and `docs/benchmarks/`.
+- **CMake sanitizer option** `PROMENTHUS_SANITIZE` (`address,undefined` or `thread`).
+- **C concurrency stress test** (`core/tests/test_stress.c`) wired into CTest.
+- **Fault-injection & reliability tests** (`tests/test_reliability.py`): hard process kill mid-SQLite-write
+  (`integrity_check` + exact sample/rollup consistency), webhook 5xx/4xx/offline retry & dead-letter tests,
+  bounded pool ceiling under burst, concurrent mass series creation, clock regression, rollup spike
+  min/max preservation.
+- CI jobs: `sanitizers-asan-ubsan`, `thread-sanitizer`, `coverage` (`coverage.py` dev-only, `--fail-under=65`,
+  HTML report artifact), and native benchmark smoke on Ubuntu uploading JSON results.
+- `docs/PERFORMANCE.md` write-up and `benchmarks/README.md`.
+
+### Changed / Fixed
+
+- **HTTP thread cap raised 64 → 256**: benchmarks caught 1,637 keep-alive errors at 100 clients; after fix:
+  **0 errors** and p99 **32.5 ms** health / **40.1 ms** query at 100 clients.
+- **Rollup extrema (`min`/`max`) returned by `range_query`** (weighted averages preserved; decimation takes
+  min of mins / max of maxes) and rendered as a **min–max band** in the chart modal.
+- **Bounded webhook `ThreadPoolExecutor`** (no more thread per delivery) with exponential backoff + jitter
+  and persisted `dead_letter` entries on failed delivery.
+- Version bumped to 0.7.0 (93 Python tests + C unit and stress suites).
+
 ## [0.6.0] — 2026-12-29
 
 ### Added
@@ -96,6 +125,7 @@ All notable changes to Promenthus are documented here. The format is loosely bas
 
 - Initial three-layer skeleton (C core DLL, Python ctypes routing + HTTP API, TypeScript dashboard).
 
+[0.7.0]: https://github.com/pratik1554/promenthus
 [0.6.0]: https://github.com/pratik1554/promenthus
 [0.5.1]: https://github.com/pratik1554/promenthus
 [0.5.0]: https://github.com/pratik1554/promenthus

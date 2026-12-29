@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/pratik1554/promenthus/actions/workflows/ci.yml/badge.svg)](https://github.com/pratik1554/promenthus/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-![Version](https://img.shields.io/badge/version-0.6.0-blue)
+![Version](https://img.shields.io/badge/version-0.7.0-blue)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Ubuntu%2024.04-lightgrey)
-![Tests](https://img.shields.io/badge/tests-85%20Python%20%2B%20C%20harness-brightgreen)
+![Tests](https://img.shields.io/badge/tests-93%20Python%20%2B%20C%20%2B%20ASan-brightgreen)
 
 **A real-time host monitoring platform in three layers** — a native C metrics engine,
 a Python routing/alerting layer (stdlib only), and a TypeScript dashboard (tsc only).
@@ -33,6 +33,7 @@ alerts that route to receivers and webhooks.
 - [Project Layout](#project-layout)
 - [Key Statistics](#key-statistics)
 - [Documentation](#documentation)
+- [Benchmarks & Reliability](#benchmarks--reliability)
 - [Roadmap](#roadmap)
 - [References, Credits & License](#references-credits--license)
 
@@ -261,7 +262,7 @@ curl -X POST http://127.0.0.1:8300/api/simulate -H "Content-Type: application/js
 - **Validation** — finite numbers only, `ts` within `[0, now + 1 day]`, series names matching
   `[A-Za-z_:][A-Za-z0-9_.:-]{0,127}`; rules validated field by field.
 - **HTTP/1.1 integrity** — duplicate/invalid Content-Length rejected; pre-body rejections and
-  DELETE close the connection (no keep-alive desync); 15 s socket timeout; 64-thread cap (503 beyond).
+  DELETE close the connection (no keep-alive desync); 15 s socket timeout; 256-thread cap (503 beyond).
 - **Headers & capacity** — CSP `default-src 'self'`, `X-Content-Type-Options: nosniff`,
   `X-Frame-Options: DENY`, generic `Server` header; 100k series cap; lazy ring growth.
 
@@ -273,11 +274,11 @@ curl -X POST http://127.0.0.1:8300/api/simulate -H "Content-Type: application/js
   deduplicated by `ts`.
 - Queries run under shared (reader) locks and in parallel; ingest takes an exclusive lock.
 - Series list names are cached across requests; `/metrics` output is cached for 1 s.
-- HTTP server is threaded with HTTP/1.1 keep-alive, 128-deep accept queue and 64-thread cap.
+- HTTP server is threaded with HTTP/1.1 keep-alive, 128-deep accept queue and 256-thread cap.
 
 ## Testing & CI
 
-- **85 Python unittests** covering storage, API endpoints, security hardening (incl. desync & CSRF),
+- **93 Python unittests** covering storage, API endpoints, security hardening (incl. desync & CSRF),
   rules CRUD and state machine, silences, webhooks, forecasting/anomalies, collector behaviour, and
   **SQLite persistence** (store units + a real server-restart integration test).
 - **C test harness** (`core/tests/test_core.c`) run via `ctest` in both build scripts: ring growth/wrap
@@ -338,12 +339,12 @@ promenthus/
 
 | Metric | Value |
 | --- | --- |
-| Source lines (C + Python + UI + scripts) | **8,375 lines** |
-| — C core + C tests (5 files) | 1,163 lines |
-| — Python routing (excl. tests) | 2,152 lines |
-| — Python tests | 1,318 lines (85 tests) |
-| — TypeScript + CSS + HTML (14 files) | 3,659 lines |
-| Automated tests | **85 Python tests + C harness (ctest)** |
+| Source lines (C + Python + UI + scripts) | **8,913 lines** |
+| — C core + C tests (6 files) | 1,325 lines |
+| — Python routing (excl. tests) | 2,214 lines |
+| — Python tests | 1,599 lines (93 tests) |
+| — TypeScript + CSS + HTML (14 files) | 3,692 lines |
+| Automated tests | **93 Python tests + C harness (ctest)** |
 | Platforms | **Windows (10/11, Server 2019+)** and **Ubuntu 24.04 LTS** |
 | HTTP routes | 16 `/api` paths (incl. CRUD subpaths) + Prometheus `/metrics` |
 | UI views | 4 (Host, Overview, Metrics, Alerts) + chart explorer modal |
@@ -360,10 +361,56 @@ promenthus/
 - **Screenshots:** [`docs/screenshots/`](docs/screenshots/) — Host, Overview, Metrics, Alerts, and the chart explorer
 - **Project docs:** [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md) · [SECURITY.md](SECURITY.md)
 
+## Benchmarks & Reliability (measured)
+
+Measured on an **Intel Core i5-9300H** (8 logical cores, 15.9 GB RAM), **Windows 11**, **clang 23.1.7 `-O3`**
+(full specs, caveats and JSON results in [`benchmarks/README.md`](benchmarks/README.md) and
+[`benchmarks/results/latest.json`](benchmarks/results/latest.json); engineering write-up in
+[`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)). Targets shown are the review's suggested targets — **only
+measured values are claimed**.
+
+| Benchmark | Target | **Measured** |
+| --- | ---: | ---: |
+| Native C — single-sample ingest | ≥ 1M samples/s | **5.06M samples/s** |
+| Native C — batch ingest (10k/batch) | ≥ 1M samples/s | **10.62M samples/s** |
+| Native C — `query_last` p99 latency | < 100 µs | **0.101 µs** (mean 0.073 µs; ~0.1 µs QPC resolution) |
+| HTTP `/api/health` p99 @ 100 clients | < 50 ms | **32.51 ms** (**0 errors**) |
+| HTTP `/api/query` p99 @ 100 clients | < 50 ms | **40.09 ms** (**0 errors**) |
+| Concurrent clients / active series | ≥ 100 / 100,000 | **100 clients (0 errors)** / **100k series** (p99 **1.30 µs**) |
+| Idle CPU / idle RSS (15 s soak) | < 1% / < 50 MB | **0.0% CPU / 34.5 MB RSS** (0.00 MB growth) |
+| 24-hour stability run | 24 h | Script provided (`bench_stability.py --duration 86400`); **not claimed** from a short run |
+
+![Ingest throughput across layers](benchmarks/results/throughput_log.svg)
+
+| Other layers measured | Result |
+| --- | --- |
+| SQLite — row per tx / batch 100 / batch 1,000 (persisted + rollups) | 13.7k / 258k / **377k samples/s** |
+| Python ctypes — single / batch | 723k / 785k samples/s (`query_last` avg **2.03 µs**) |
+| Full HTTP `POST /api/samples` (batch 50, 10 clients, persisted) | **50.7k samples/s** (0 errors) |
+| SQLite raw size | **28.2 bytes/sample** |
+
+**What benchmarking caught and fixed:** at 100 persistent clients, the original 64-thread cap returned
+503s (**1,637 errors**). Raising the bounded cap to **256** dropped errors to **0** and p99 below 50 ms.
+Benchmarking also showed parallel writers don't scale past one global write lock (17.9M → 9.1M/s for
+1 → 8 writers) — lock striping is next on the roadmap.
+
+**Sanitizers & fault injection**
+- **ASan + UBSan verified locally on Windows** (clang 23.1.7, runtime symbols verified in the DLL): unit and
+  10-thread stress C suites pass 2/2 with 0 sanitizer reports. CI also runs **ASan+UBSan on Ubuntu 24.04**, a
+  **TSan** job, a **`coverage.py` gate** (HTML report artifact), and a native benchmark smoke job.
+- **Fault-injection tests**: hard `kill()` mid-SQLite-write (then `PRAGMA integrity_check` + exact rollup
+  verification); webhook receiver offline/500/400 scenarios with **bounded thread pool** retries,
+  exponential backoff + jitter and dead-letter persistence; min/max extrema preserved in rollup queries
+  and drawn as a **min–max band** in the chart modal.
+
+Reproduce: build (`.\build.cmd` or `bash scripts/build.sh`), then run `python benchmarks/run_all.py`
+(`python3` on Linux).
+
 ## Roadmap
 
-External `/metrics` scrape targets, SLO / error budgets, realtime push via Server-Sent Events,
-and Gorilla columnar compression for multi-month raw retention.
+Shard C ingest locks by hash bucket (measured parallel-writer bottleneck above), external `/metrics` scrape
+targets & multi-host agents, automated incident diagnosis & incident timeline, SLO / error budgets,
+realtime push via Server-Sent Events, Gorilla compression, and packaging (Docker / binaries).
 
 ## References, Credits & License
 

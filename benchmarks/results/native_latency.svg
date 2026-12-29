@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 298" width="960" height="298" font-family="Segoe UI, system-ui, sans-serif">
+<rect width="960" height="298" rx="12" fill="#0a0f1c"/>
+<text x="28" y="36" font-size="20" font-weight="700" fill="#e7ecf6">Native C — query_last latency (µs)</text>
+<text x="28" y="60" font-size="12" fill="#8f9bb4">200,000 lookups across 200 live series · target &lt; 100 µs</text>
+<text x="276" y="106" text-anchor="end" font-size="13" fill="#d6def0">mean</text>
+<rect x="290" y="90" width="550" height="22" rx="5" fill="#141d33"/>
+<rect x="290" y="90" width="376.5" height="22" rx="5" fill="#5b8cff" opacity="0.9"/>
+<text x="676.5" y="106" font-size="13" font-weight="600" fill="#e7ecf6">0.073 µs</text>
+<text x="276" y="152" text-anchor="end" font-size="13" fill="#d6def0">p50</text>
+<rect x="290" y="136" width="550" height="22" rx="5" fill="#141d33"/>
+<rect x="290" y="136" width="518.6" height="22" rx="5" fill="#38bdf8" opacity="0.9"/>
+<text x="818.6" y="152" font-size="13" font-weight="600" fill="#e7ecf6">0.100 µs</text>
+<text x="276" y="198" text-anchor="end" font-size="13" fill="#d6def0">p95</text>
+<rect x="290" y="182" width="550" height="22" rx="5" fill="#141d33"/>
+<rect x="290" y="182" width="523.8" height="22" rx="5" fill="#34d399" opacity="0.9"/>
+<text x="823.8" y="198" font-size="13" font-weight="600" fill="#e7ecf6">0.101 µs</text>
+<text x="276" y="244" text-anchor="end" font-size="13" fill="#d6def0">p99</text>
+<rect x="290" y="228" width="550" height="22" rx="5" fill="#141d33"/>
+<rect x="290" y="228" width="523.8" height="22" rx="5" fill="#a78bfa" opacity="0.9"/>
+<text x="823.8" y="244" font-size="13" font-weight="600" fill="#e7ecf6">0.101 µs</text>
+<text x="290" y="288" font-size="11" fill="#68738e">100-point query_range mean: 0.298 µs</text>
+</svg>

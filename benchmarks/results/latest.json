@@ -1,0 +1,187 @@
+{
+  "hardware": {
+    "cpu_model": "Intel(R) Core(TM) i5-9300H CPU @ 2.40GHz",
+    "logical_cores": 8,
+    "ram_gb": 15.9,
+    "os": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "python": "3.15.2",
+    "compiler": "clang version 23.1.7 (https://github.com/llvm/llvm-project 6532c21545b74e8dbc62183785d397da73e2442e)",
+    "build_mode": "Release (-O3, C99)",
+    "timestamp_utc": "2026-12-29T17:46:45.973587+00:00"
+  },
+  "native_c": {
+    "ingest_single_ops_per_sec": 5059278,
+    "ingest_batch_samples_per_sec": 10624804,
+    "query_last_us": {
+      "mean": 0.0726,
+      "p50": 0.1,
+      "p95": 0.101,
+      "p99": 0.101
+    },
+    "query_range_100_mean_us": 0.2981,
+    "thread_scaling": [
+      {
+        "threads": 1,
+        "samples_per_sec": 17907712
+      },
+      {
+        "threads": 2,
+        "samples_per_sec": 10719915
+      },
+      {
+        "threads": 4,
+        "samples_per_sec": 9315499
+      },
+      {
+        "threads": 8,
+        "samples_per_sec": 9124181
+      }
+    ],
+    "cardinality": [
+      {
+        "target_series": 1000,
+        "create_samples_per_sec": 0,
+        "rss_mb": 114.7,
+        "query_last_p99_us": 0.201
+      },
+      {
+        "target_series": 10000,
+        "create_samples_per_sec": 2250462,
+        "rss_mb": 118.0,
+        "query_last_p99_us": 0.501
+      },
+      {
+        "target_series": 100000,
+        "create_samples_per_sec": 1277939,
+        "rss_mb": 158.4,
+        "query_last_p99_us": 1.3
+      }
+    ],
+    "rss_start_mb": 4.5,
+    "rss_end_mb": 159.6
+  },
+  "python_binding": {
+    "python_single_ingest_ops_per_sec": 723051,
+    "python_batch_ingest_samples_per_sec": 784597,
+    "python_query_last_avg_us": 2.033
+  },
+  "sqlite_store": {
+    "sqlite_row_tx_samples_per_sec": 13710,
+    "sqlite_batch_100_samples_per_sec": 258397,
+    "sqlite_batch_1000_samples_per_sec": 377225,
+    "db_bytes_for_200k_samples": 5640192,
+    "bytes_per_sample_raw": 28.2,
+    "range_query_raw_1h_ms": {
+      "mean": 4.477,
+      "p95": 6.959
+    },
+    "range_query_rollups_50h_ms": {
+      "mean": 5.053,
+      "p95": 7.152
+    }
+  },
+  "http_api": {
+    "get_health": [
+      {
+        "concurrency": 1,
+        "requests_per_sec": 3167,
+        "p50_ms": 0.281,
+        "p95_ms": 0.451,
+        "p99_ms": 0.932,
+        "max_ms": 25.394,
+        "errors": 0
+      },
+      {
+        "concurrency": 10,
+        "requests_per_sec": 4132,
+        "p50_ms": 2.282,
+        "p95_ms": 3.972,
+        "p99_ms": 4.796,
+        "max_ms": 11.463,
+        "errors": 0
+      },
+      {
+        "concurrency": 50,
+        "requests_per_sec": 3854,
+        "p50_ms": 12.766,
+        "p95_ms": 14.893,
+        "p99_ms": 17.66,
+        "max_ms": 69.35,
+        "errors": 0
+      },
+      {
+        "concurrency": 100,
+        "requests_per_sec": 3755,
+        "p50_ms": 26.021,
+        "p95_ms": 30.053,
+        "p99_ms": 32.512,
+        "max_ms": 134.638,
+        "errors": 0
+      }
+    ],
+    "get_query": [
+      {
+        "concurrency": 1,
+        "requests_per_sec": 2804,
+        "p50_ms": 0.344,
+        "p95_ms": 0.433,
+        "p99_ms": 0.899,
+        "max_ms": 1.389,
+        "errors": 0
+      },
+      {
+        "concurrency": 10,
+        "requests_per_sec": 3667,
+        "p50_ms": 2.539,
+        "p95_ms": 4.626,
+        "p99_ms": 5.834,
+        "max_ms": 14.563,
+        "errors": 0
+      },
+      {
+        "concurrency": 50,
+        "requests_per_sec": 3366,
+        "p50_ms": 14.628,
+        "p95_ms": 17.432,
+        "p99_ms": 18.888,
+        "max_ms": 71.026,
+        "errors": 0
+      },
+      {
+        "concurrency": 100,
+        "requests_per_sec": 3279,
+        "p50_ms": 29.752,
+        "p95_ms": 34.897,
+        "p99_ms": 40.09,
+        "max_ms": 135.274,
+        "errors": 0
+      }
+    ],
+    "post_samples": {
+      "concurrency": 10,
+      "samples_per_sec": 50733,
+      "requests_per_sec": 1015,
+      "p95_ms": 11.446,
+      "errors": 0
+    }
+  },
+  "stability_idle": {
+    "duration_seconds": 15.0,
+    "idle_cpu_percent_avg": 0.0,
+    "rss_start_mb": 34.5,
+    "rss_end_mb": 34.5,
+    "rss_peak_mb": 34.5,
+    "rss_growth_mb": 0.0,
+    "samples_taken": 15
+  },
+  "targets_reference": {
+    "native_ingest_samples_per_sec": 1000000,
+    "native_query_latency_us": 100,
+    "http_p99_ms": 50,
+    "concurrent_clients": 100,
+    "active_series": 100000,
+    "idle_cpu_percent": 1.0,
+    "idle_memory_mb": 50
+  }
+}

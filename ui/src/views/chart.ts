@@ -35,6 +35,10 @@ function buildSvg(
     const vals = primary.map((p) => p.value);
     lo = Math.min(...vals);
     hi = Math.max(...vals);
+    for (const p of primary) {
+      if (p.min !== undefined) lo = Math.min(lo, p.min);
+      if (p.max !== undefined) hi = Math.max(hi, p.max);
+    }
     for (const r of ruleLines) {
       lo = Math.min(lo, r.threshold);
       hi = Math.max(hi, r.threshold);
@@ -76,6 +80,20 @@ function buildSvg(
     const last = points[points.length - 1];
     svg.append(svgEl("circle", { cx: xs(last.ts), cy: mapper(last.value), r: 3, class: `chart-dot ${cls}` }));
   };
+
+  if (!compare) {
+    const hasBand = primary.some(
+      (p) => p.min !== undefined && p.max !== undefined && Math.abs(p.max - p.min) > 1e-9,
+    );
+    if (hasBand) {
+      const topPts = primary.map((p) => `${xs(p.ts).toFixed(1)},${ys(p.max ?? p.value).toFixed(1)}`);
+      const botPts = primary
+        .slice()
+        .reverse()
+        .map((p) => `${xs(p.ts).toFixed(1)},${ys(p.min ?? p.value).toFixed(1)}`);
+      svg.append(svgEl("polygon", { points: [...topPts, ...botPts].join(" "), class: "chart-band" }));
+    }
+  }
 
   addSeries(primary, "primary");
   if (compare) addSeries(compare, "compare");
@@ -190,6 +208,10 @@ export function openChart(series: string): void {
       if (compareSel.value) {
         legendEl.append(h("span", {}, `${compareSel.value} — no comparison data available`));
       }
+      const hasBand = primary.some(
+        (p) => p.min !== undefined && p.max !== undefined && Math.abs(p.max - p.min) > 1e-9,
+      );
+      if (hasBand) legendEl.append(h("span", {}, h("span", { class: "swatch band" }), "min–max band"));
       for (const r of rules) {
         legendEl.append(legendItem(r.severity, `${r.name}: ${r.op} ${r.threshold}`));
       }

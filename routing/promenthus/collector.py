@@ -2,9 +2,12 @@
 
 import json
 import logging
+import random
 import threading
 import time
+import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 from .analysis import linear_forecast, zscore_anomalies
 from .binding import CoreError
@@ -41,7 +44,18 @@ class PersistenceError(RuntimeError):
 
 
 class Monitoring:
-    def __init__(self, core, router, interval=2.0, stats_bump=None, store=None, stats_provider=None):
+    def __init__(
+        self,
+        core,
+        router,
+        interval=2.0,
+        stats_bump=None,
+        store=None,
+        stats_provider=None,
+        webhook_workers=4,
+        retry_attempts=3,
+        retry_base_delay=0.5,
+    ):
         self.core = core
         self.router = router
         self.interval = interval
@@ -49,6 +63,12 @@ class Monitoring:
         self._stats_bump = stats_bump or (lambda key, amount: None)
         self._store = store
         self._stats_provider = stats_provider
+        self.retry_attempts = max(1, int(retry_attempts))
+        self.retry_base_delay = max(0.0, float(retry_base_delay))
+        self._webhook_pool = ThreadPoolExecutor(
+            max_workers=max(1, int(webhook_workers)),
+            thread_name_prefix="promenthus-webhook",
+        )
         self._lock = threading.Lock()
         self.persistence_failed = False
         self.persistence_failures = 0
@@ -92,6 +112,7 @@ class Monitoring:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=5)
+        self._webhook_pool.shutdown(wait=True)
 
     def _run(self):
         while not self._stop.is_set():
@@ -265,7 +286,10 @@ class Monitoring:
             except Exception:
                 logger.exception("failed to persist alert events")
         for url, ev in webhooks:
-            threading.Thread(target=self._deliver_webhook, args=(url, ev), daemon=True).start()
+            try:
+                self._webhook_pool.submit(self._deliver_webhook, url, ev)
+            except RuntimeError:
+                logger.warning("webhook executor closed — dropping delivery to %s", url)
         return events
 
     def tick(self):
@@ -312,24 +336,52 @@ class Monitoring:
             "threshold": ev["threshold"],
             "ts": ev["ts"],
         }
+        body = json.dumps(payload).encode("utf-8")
         entry = {
             "ts": time.time(),
             "rule": ev["rule"],
             "url": url,
             "status": None,
             "error": None,
+            "attempts": 0,
         }
-        try:
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                method="POST",
-                headers={"Content-Type": "application/json", "User-Agent": "promenthus/0.6"},
+        for attempt in range(1, self.retry_attempts + 1):
+            if self._stop.is_set() and attempt > 1:
+                break
+            entry["attempts"] = attempt
+            retryable = True
+            try:
+                req = urllib.request.Request(
+                    url,
+                    data=body,
+                    method="POST",
+                    headers={"Content-Type": "application/json", "User-Agent": "promenthus/0.7"},
+                )
+                with urllib.request.urlopen(req, timeout=3) as res:
+                    entry["status"] = res.status
+                if 200 <= entry["status"] < 300:
+                    entry["error"] = None
+                    break
+                entry["error"] = f"HTTP {entry['status']}"
+            except urllib.error.HTTPError as exc:
+                entry["status"] = exc.code
+                entry["error"] = f"HTTP {exc.code}"
+                try:
+                    exc.read()
+                except Exception:
+                    pass
+                retryable = exc.code >= 500 or exc.code == 429
+            except Exception as exc:
+                entry["status"] = None
+                entry["error"] = f"{type(exc).__name__}: {exc}"[:200]
+            if not retryable or attempt >= self.retry_attempts or self._stop.is_set():
+                break
+            delay = self.retry_base_delay * (2 ** (attempt - 1)) + random.uniform(
+                0, self.retry_base_delay * 0.5
             )
-            with urllib.request.urlopen(req, timeout=3) as res:
-                entry["status"] = res.status
-        except Exception as exc:
-            entry["error"] = f"{type(exc).__name__}: {exc}"[:200]
+            self._stop.wait(delay)
+        ok = entry["status"] is not None and 200 <= entry["status"] < 300
+        entry["dead_letter"] = not ok
         with self._lock:
             self._deliveries.insert(0, entry)
             del self._deliveries[MAX_DELIVERIES:]

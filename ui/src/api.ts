@@ -30,6 +30,8 @@ export interface SeriesPage {
 export interface Point {
   value: number;
   ts: number;
+  min?: number;
+  max?: number;
 }
 
 export interface Stats {
