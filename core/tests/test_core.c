@@ -119,6 +119,32 @@ int main(void) {
     }
 #endif
 
+    /* Isolated promenthus_ctx_t instances: independent state and clean destruction */
+    promenthus_ctx_t* ctx = promenthus_create();
+    CHECK(ctx != NULL, "promenthus_create returns context");
+    if (ctx) {
+        CHECK(promenthus_ctx_series_count(ctx) == 0, "fresh ctx is empty (no global state leak)");
+        CHECK(promenthus_ctx_ingest_sample(ctx, "ctx.a", 3.25, 500) == 0, "ctx ingest_sample ok");
+        double cv = 0;
+        long long cts = 0;
+        CHECK(promenthus_ctx_query_last(ctx, "ctx.a", &cv, &cts) == 0 && cv == 3.25 && cts == 500, "ctx query_last isolated");
+        CHECK(promenthus_query_last("ctx.a", &cv, &cts) == -3, "default global instance has no ctx.a series");
+        promenthus_sample_in_t cbad[2] = {{"ctx.new", 1, 10}, {"", 2, 11}};
+        CHECK(promenthus_ctx_ingest_batch(ctx, cbad, 2) == -1, "ctx invalid batch rejected");
+        CHECK(promenthus_ctx_series_count(ctx) == 1, "ctx failed batch atomic");
+        promenthus_point_t cpts[8];
+        for (int i = 0; i < 10; i++) promenthus_ctx_ingest_sample(ctx, "ctx.a", (double)i, 501 + i);
+        int cn = promenthus_ctx_query_range(ctx, "ctx.a", cpts, 8);
+        CHECK(cn == 8 && cpts[0].ts == 503 && cpts[7].ts == 510, "ctx query_range returns newest sorted tail");
+        char cname[64];
+        CHECK(promenthus_ctx_series_name(ctx, 0, cname, sizeof(cname)) == 0, "ctx series_name works");
+        promenthus_destroy(ctx);
+    }
+    promenthus_ctx_t* ctx2 = promenthus_create();
+    CHECK(ctx2 != NULL && promenthus_ctx_series_count(ctx2) == 0, "second ctx fresh after destroy");
+    promenthus_destroy(ctx2);
+    promenthus_destroy(NULL); /* NULL-safe */
+
     if (failures > 0) {
         printf("%d C test failure(s)\n", failures);
         return 1;

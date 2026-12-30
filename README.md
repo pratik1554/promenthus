@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/pratik1554/promenthus/actions/workflows/ci.yml/badge.svg)](https://github.com/pratik1554/promenthus/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-![Version](https://img.shields.io/badge/version-0.7.0-blue)
+![Version](https://img.shields.io/badge/version-0.8.0-blue)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Ubuntu%2024.04-lightgrey)
-![Tests](https://img.shields.io/badge/tests-93%20Python%20%2B%20C%20%2B%20ASan-brightgreen)
+![Tests](https://img.shields.io/badge/tests-105%20Python%20%2B%206%20UI%20%2B%20ASan%2FTSan-brightgreen)
 
 **A real-time host monitoring platform in three layers** — a native C metrics engine,
 a Python routing/alerting layer (stdlib only), and a TypeScript dashboard (tsc only).
@@ -134,6 +134,17 @@ bash scripts/build.sh
 
 `build.cmd` / `dev.cmd` wrap PowerShell with `-ExecutionPolicy Bypass` so they work out of the box
 even with Windows' default `Restricted` script policy.
+
+### Docker (Linux container)
+
+```bash
+docker build -t promenthus .
+PROMENTHUS_TOKEN="$(openssl rand -hex 24)" docker compose up -d --build
+```
+
+The multi-stage `Dockerfile` runs C tests in the builder and ships only `python3` + built artifacts in the
+runtime image. Full Docker, Linux `systemd` and Windows autostart/service steps are in
+[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
 ### Server options & auth
 
@@ -278,7 +289,7 @@ curl -X POST http://127.0.0.1:8300/api/simulate -H "Content-Type: application/js
 
 ## Testing & CI
 
-- **93 Python unittests** covering storage, API endpoints, security hardening (incl. desync & CSRF),
+- **105 Python unittests** covering storage, API endpoints, security hardening (incl. desync & CSRF),
   rules CRUD and state machine, silences, webhooks, forecasting/anomalies, collector behaviour, and
   **SQLite persistence** (store units + a real server-restart integration test).
 - **C test harness** (`core/tests/test_core.c`) run via `ctest` in both build scripts: ring growth/wrap
@@ -339,12 +350,12 @@ promenthus/
 
 | Metric | Value |
 | --- | --- |
-| Source lines (C + Python + UI + scripts) | **8,913 lines** |
-| — C core + C tests (6 files) | 1,325 lines |
-| — Python routing (excl. tests) | 2,214 lines |
-| — Python tests | 1,599 lines (93 tests) |
+| Source lines (C + Python + UI + scripts) | **9,782 lines** |
+| — C core + C tests (6 files) | 1,580 lines |
+| — Python routing (excl. tests) | 2,478 lines |
+| — Python tests | 1,949 lines (105 tests) |
 | — TypeScript + CSS + HTML (14 files) | 3,692 lines |
-| Automated tests | **93 Python tests + C harness (ctest)** |
+| Automated tests | **105 Python tests + 6 UI tests + C harness (ctest)** |
 | Platforms | **Windows (10/11, Server 2019+)** and **Ubuntu 24.04 LTS** |
 | HTTP routes | 16 `/api` paths (incl. CRUD subpaths) + Prometheus `/metrics` |
 | UI views | 4 (Host, Overview, Metrics, Alerts) + chart explorer modal |
@@ -369,48 +380,67 @@ Measured on an **Intel Core i5-9300H** (8 logical cores, 15.9 GB RAM), **Windows
 [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)). Targets shown are the review's suggested targets — **only
 measured values are claimed**.
 
-| Benchmark | Target | **Measured** |
+| Benchmark | Target | **Measured (v0.8)** |
 | --- | ---: | ---: |
-| Native C — single-sample ingest | ≥ 1M samples/s | **5.06M samples/s** |
-| Native C — batch ingest (10k/batch) | ≥ 1M samples/s | **10.62M samples/s** |
-| Native C — `query_last` p99 latency | < 100 µs | **0.101 µs** (mean 0.073 µs; ~0.1 µs QPC resolution) |
-| HTTP `/api/health` p99 @ 100 clients | < 50 ms | **32.51 ms** (**0 errors**) |
-| HTTP `/api/query` p99 @ 100 clients | < 50 ms | **40.09 ms** (**0 errors**) |
-| Concurrent clients / active series | ≥ 100 / 100,000 | **100 clients (0 errors)** / **100k series** (p99 **1.30 µs**) |
-| Idle CPU / idle RSS (15 s soak) | < 1% / < 50 MB | **0.0% CPU / 34.5 MB RSS** (0.00 MB growth) |
-| 24-hour stability run | 24 h | Script provided (`bench_stability.py --duration 86400`); **not claimed** from a short run |
+| Native C — single-sample ingest | ≥ 1M samples/s | **5.00M samples/s** |
+| Native C — batch ingest (10k/batch across shards) | ≥ 1M samples/s | **6.26M samples/s** |
+| Native C — `query_last` p99 latency | < 100 µs | **0.301 µs** (mean 0.201 µs) |
+| HTTP `/api/health` p99 @ 100 clients | < 50 ms | **27.94 ms** (**0 errors**, 4,449 req/s) |
+| HTTP `/api/query` p99 @ 100 clients | < 50 ms | **28.43 ms** (**0 errors**) |
+| Concurrent clients / active series | ≥ 100 / 100,000 | **100 clients (0 errors)** / **100k series** (p99 **9.6 µs** random keys) |
+| Idle CPU / idle RSS (15 s soak) | < 1% / < 50 MB | **0.21% CPU / 38.1 MB RSS** (0.00 MB growth) |
+| 24-hour stability run | 24 h | Weekly 5.5 h soak in CI (hosted 6 h job cap) + script for 24 h on self-hosted; **24 h not claimed** |
 
 ![Ingest throughput across layers](benchmarks/results/throughput_log.svg)
 
-| Other layers measured | Result |
+| Other layers measured (v0.8) | Result |
 | --- | --- |
-| SQLite — row per tx / batch 100 / batch 1,000 (persisted + rollups) | 13.7k / 258k / **377k samples/s** |
-| Python ctypes — single / batch | 723k / 785k samples/s (`query_last` avg **2.03 µs**) |
-| Full HTTP `POST /api/samples` (batch 50, 10 clients, persisted) | **50.7k samples/s** (0 errors) |
+| SQLite — row per tx / batch 100 / batch 1,000 (persisted + rollups) | 15.3k / 295k / **441k samples/s** |
+| Python ctypes — single / batch | 808k / 842k samples/s (`query_last` avg **1.86 µs**) |
+| Full HTTP `POST /api/samples` (batch 50, 10 clients, persisted) | **59.0k samples/s** (0 errors) |
 | SQLite raw size | **28.2 bytes/sample** |
 
-**What benchmarking caught and fixed:** at 100 persistent clients, the original 64-thread cap returned
-503s (**1,637 errors**). Raising the bounded cap to **256** dropped errors to **0** and p99 below 50 ms.
-Benchmarking also showed parallel writers don't scale past one global write lock (17.9M → 9.1M/s for
-1 → 8 writers) — lock striping is next on the roadmap.
+**Lock striping fixed parallel-writer collapse (measured before → after on the same machine):**
 
-**Sanitizers & fault injection**
-- **ASan + UBSan verified locally on Windows** (clang 23.1.7, runtime symbols verified in the DLL): unit and
-  10-thread stress C suites pass 2/2 with 0 sanitizer reports. CI also runs **ASan+UBSan on Ubuntu 24.04**, a
-  **TSan** job, a **`coverage.py` gate** (HTML report artifact), and a native benchmark smoke job.
-- **Fault-injection tests**: hard `kill()` mid-SQLite-write (then `PRAGMA integrity_check` + exact rollup
-  verification); webhook receiver offline/500/400 scenarios with **bounded thread pool** retries,
-  exponential backoff + jitter and dead-letter persistence; min/max extrema preserved in rollup queries
-  and drawn as a **min–max band** in the chart modal.
+| Writer threads | v0.7 single global lock | **v0.8 64-shard striped locks** |
+| ---: | ---: | ---: |
+| 1 | 17.91M samples/s | **13.65M samples/s** |
+| 2 | 10.72M samples/s | **19.12M samples/s** |
+| 4 | 9.32M samples/s | **28.84M samples/s** |
+| 8 | 9.12M samples/s | **27.61M samples/s** |
+
+Parallel writers now scale with core count (**~3× faster at 4–8 writers** vs v0.7) instead of collapsing.
+Batching in C groups samples per shard so each batch takes at most one lock per shard per pass (no nested
+locks), caching resolved `series_t*` pointers. Also includes isolated `promenthus_ctx_t` instances
+(`promenthus_create`/`promenthus_destroy`) and deterministic creation-order series listing.
+
+**Security, reliability & CI gates (v0.8)**
+- **Webhook SSRF protection**: `http`/`https` only, no embedded credentials, **redirects blocked**, cloud
+  metadata / link-local IPs blocked (`169.254.x.x`, `fe80::/10`, IPv4-mapped), and strict private-IP mode
+  (`PROMENTHUS_BLOCK_PRIVATE_WEBHOOKS=1`). Optional per-receiver **`webhook_secret`** adds
+  `X-Promenthus-Signature: sha256=...` HMAC signatures.
+- **512-PID cache wipe fixed** in both Win32 and Linux process samplers with double-buffered active-PID tables.
+- **Per-server `AppState`** (no shared module globals — tested by running two token-isolated servers in-process).
+  `_origin_ok()` enforced on DELETE; load simulator requires `--enable-simulate` on non-loopback binds.
+- **Sanitizers**: ASan + UBSan verified locally on Windows (unit, ctx create/destroy and stress suites).
+  CI runs **blocking ASan+UBSan** on Ubuntu, **blocking TSan** (`continue-on-error` removed), **coverage gate
+  ≥80%** (measured **86%** locally on **105 Python tests**), **Node built-in UI tests** (6 `format.test.mjs`
+  tests, zero npm deps), and a **weekly 5.5 h soak workflow** (`soak.yml`, fits GitHub's 6 h job cap).
+- **Isolated concurrency bug found & fixed**: stress testing caught a count/index race (`series_count` vs
+  `all_list` under concurrent creation); `series_count()` now reads `all_count` under `all_lock`, verified
+  5/5 clean runs under ASan/UBSan and 5/5 Release runs.
+
+**Deployment**: multi-stage `Dockerfile` (runs C tests in builder), `docker-compose.yml`, systemd unit
+(`deploy/promenthus.service`) and Windows autostart/service guide in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
 Reproduce: build (`.\build.cmd` or `bash scripts/build.sh`), then run `python benchmarks/run_all.py`
 (`python3` on Linux).
 
 ## Roadmap
 
-Shard C ingest locks by hash bucket (measured parallel-writer bottleneck above), external `/metrics` scrape
-targets & multi-host agents, automated incident diagnosis & incident timeline, SLO / error budgets,
-realtime push via Server-Sent Events, Gorilla compression, and packaging (Docker / binaries).
+Multi-dimensional labels & multi-mount / network-interface metrics, external `/metrics` scrape targets
+& remote agents, automated incident diagnosis & incident timeline, SSE live streaming, SLO / error budgets,
+compressed SQLite chunks (Gorilla/zlib) with async batched flush, and native binaries.
 
 ## References, Credits & License
 

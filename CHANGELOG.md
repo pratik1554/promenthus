@@ -3,6 +3,45 @@
 All notable changes to Promenthus are documented here. The format is loosely based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.8.0] — 2026-12-30
+
+### Added
+
+- **64-shard lock-striped C core** (`core/src/core.c`): 64 independent hash tables + series lists + RW locks
+  selected by `hash(name) % 64`. Batch ingest resolves and caches `series_t*` pointers once (counting-sort
+  grouped by shard) and takes at most one exclusive lock per shard per batch (no nested locks, atomic
+  creation rollback preserved). Creation-order listing kept via an `all_list` index locked only on
+  series create/delete.
+- **Isolated C context handles**: `promenthus_create` / `promenthus_destroy` and `promenthus_ctx_*` functions,
+  plus Python `load_isolated_core()` — tested for independent state, isolation from the default global
+  instance, and clean teardown (including under ASan).
+- **Webhook SSRF & HMAC module** (`routing/promenthus/webhooks.py`): http/https only, no embedded credentials,
+  DNS resolution check blocking link-local/metadata IPs (`169.254.0.0/16`, `fe80::/10`, IPv4-mapped) and
+  unspecified/multicast, optional strict private mode (`PROMENTHUS_BLOCK_PRIVATE_WEBHOOKS=1`), redirect
+  blocking opener, and HMAC-SHA256 signing via receiver `webhook_secret` (`X-Promenthus-Signature`).
+- **`AppState` per-server container** (`api.py`): core, router, monitoring, store, token, stats and caches
+  live on `Server.app` — supports isolated multi-server tests (verified with two servers using different
+  tokens in one process).
+- **Packaging & deployment**: multi-stage `Dockerfile` (runs C tests in builder), `docker-compose.yml`,
+  `.dockerignore`, `deploy/promenthus.service` (systemd hardened unit) and `docs/DEPLOYMENT.md` (Docker,
+  systemd, and Windows Task Scheduler / NSSM service guides).
+- **Node UI tests**: `ui/tests/format.test.mjs` (Node built-in `node:test`, zero npm deps).
+- Weekly **`soak.yml`** workflow (scheduled 5.5 h run within GitHub's 6 h cap; manual 24 h dispatch option).
+- New test suites `test_security_webhooks.py` and `test_cli_and_config.py` (105 Python tests + 6 Node tests).
+
+### Changed / Fixed
+
+- **Parallel writer scaling** after lock striping (4 threads): **9.32M → 28.84M samples/s** (~3.1×); 8 threads:
+  **9.12M → 27.61M samples/s**; writers now scale monotonically (13.65M / 19.12M / 28.84M / 27.61M at 1/2/4/8).
+- **Concurrency race found by stress test**: `series_count()` previously read atomic `series_total` incremented
+  before `all_list` append — now reads `all_count` under `all_lock` (verified 5/5 clean runs under ASan/UBSan).
+- **512-PID cache wipe removed** in Win32 and Linux process samplers (double-buffered prev/next active PID tables).
+- **API hardening**: `_origin_ok()` checked on `DELETE`; load simulator disabled by default on non-loopback binds
+  (`--enable-simulate` or `PROMENTHUS_ENABLE_SIMULATE=1` required).
+- **CI gates tightened**: `thread-sanitizer` now blocking (`continue-on-error` removed); Python coverage gate
+  raised `65% → 80%` (measured **86%** locally); Node UI tests added to Windows and Ubuntu CI jobs.
+- Version bumped to 0.8.0.
+
 ## [0.7.0] — 2026-12-29
 
 ### Added
@@ -125,6 +164,7 @@ All notable changes to Promenthus are documented here. The format is loosely bas
 
 - Initial three-layer skeleton (C core DLL, Python ctypes routing + HTTP API, TypeScript dashboard).
 
+[0.8.0]: https://github.com/pratik1554/promenthus
 [0.7.0]: https://github.com/pratik1554/promenthus
 [0.6.0]: https://github.com/pratik1554/promenthus
 [0.5.1]: https://github.com/pratik1554/promenthus

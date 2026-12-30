@@ -154,9 +154,13 @@ int main(void) {
 
     int fail_count = __atomic_load_n(&failures, __ATOMIC_RELAXED);
     if (fail_count > 0) {
-        printf("stress test failed with %d invariant errors\n", fail_count);
+        fprintf(stderr, "stress test failed with %d invariant errors\n", fail_count);
+        fflush(stderr);
+        fflush(stdout);
         return 1;
     }
-    printf("concurrency stress test passed (%d writers, %d readers, %d samplers)\n", WRITERS, READERS, SAMPLERS);
+    fprintf(stderr, "concurrency stress test passed (%d writers, %d readers, %d samplers)\n", WRITERS, READERS, SAMPLERS);
+    fflush(stderr);
+    fflush(stdout);
     return 0;
 }

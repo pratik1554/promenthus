@@ -1,0 +1,17 @@
+services:
+  promenthus:
+    build: .
+    container_name: promenthus
+    restart: unless-stopped
+    ports:
+      - "8300:8300"
+    environment:
+      # Set PROMENTHUS_TOKEN in your shell/.env before starting for token authentication
+      PROMENTHUS_TOKEN: ${PROMENTHUS_TOKEN:-}
+      # Load simulator is disabled on non-loopback binds unless explicitly enabled:
+      PROMENTHUS_ENABLE_SIMULATE: ${PROMENTHUS_ENABLE_SIMULATE:-0}
+    volumes:
+      - promenthus-data:/data
+
+volumes:
+  promenthus-data:

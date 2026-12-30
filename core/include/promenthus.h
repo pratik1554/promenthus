@@ -86,6 +86,23 @@ PROM_API int promenthus_series_count(void);
 PROM_API int promenthus_series_name(int index, char* out, int out_len);
 
 /*
+ * Isolated core instances (lock-striped into 64 shards). The global functions above
+ * operate on a default shared instance; use promenthus_create/promenthus_destroy for
+ * independent embedded instances. Destroy while no other threads are calling ctx functions.
+ */
+typedef struct promenthus_core promenthus_ctx_t;
+
+PROM_API promenthus_ctx_t* promenthus_create(void);
+PROM_API void promenthus_destroy(promenthus_ctx_t* ctx);
+
+PROM_API int promenthus_ctx_ingest_sample(promenthus_ctx_t* ctx, const char* name, double value, long long ts);
+PROM_API int promenthus_ctx_ingest_batch(promenthus_ctx_t* ctx, const promenthus_sample_in_t* samples, int count);
+PROM_API int promenthus_ctx_query_last(promenthus_ctx_t* ctx, const char* name, double* value_out, long long* ts_out);
+PROM_API int promenthus_ctx_query_range(promenthus_ctx_t* ctx, const char* name, promenthus_point_t* out, int max_points);
+PROM_API int promenthus_ctx_series_count(promenthus_ctx_t* ctx);
+PROM_API int promenthus_ctx_series_name(promenthus_ctx_t* ctx, int index, char* out, int out_len);
+
+/*
  * Sample host resource usage (CPU, memory, disk I/O, disk space).
  * Rate-based fields are computed from deltas, so call this on a fixed interval;
  * the first call reports 0 for rates.

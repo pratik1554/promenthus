@@ -14,6 +14,7 @@ from .binding import CoreError
 from .store import ArchivedBucketError
 from .router import RECEIVERS_PATH, Router
 from .rules import RULES_PATH, RuleEngine, load_rules
+from .webhooks import open_webhook, sign_body, validate_webhook_url
 
 logger = logging.getLogger("promenthus.collector")
 
@@ -272,7 +273,7 @@ class Monitoring:
                     if result["receivers"]:
                         routed += 1
                     webhooks.extend(
-                        (r.webhook, ev)
+                        (r.webhook, ev, getattr(r, "webhook_secret", ""))
                         for r in self.router.receivers
                         if r.name in result["receivers"] and r.webhook
                     )
@@ -285,9 +286,9 @@ class Monitoring:
                 self._store.record_events(events)
             except Exception:
                 logger.exception("failed to persist alert events")
-        for url, ev in webhooks:
+        for url, ev, secret in webhooks:
             try:
-                self._webhook_pool.submit(self._deliver_webhook, url, ev)
+                self._webhook_pool.submit(self._deliver_webhook, url, ev, secret)
             except RuntimeError:
                 logger.warning("webhook executor closed — dropping delivery to %s", url)
         return events
@@ -324,7 +325,17 @@ class Monitoring:
             self._latest = {**stats, "collected_at": time.time()}
         self.last_tick_at = time.time()
 
-    def _deliver_webhook(self, url, ev):
+    def _record_delivery_entry(self, entry):
+        with self._lock:
+            self._deliveries.insert(0, entry)
+            del self._deliveries[MAX_DELIVERIES:]
+        if self._store is not None:
+            try:
+                self._store.record_delivery(entry)
+            except Exception:
+                logger.exception("failed to persist webhook delivery")
+
+    def _deliver_webhook(self, url, ev, secret=""):
         payload = {
             "rule": ev["rule"],
             "severity": ev["severity"],
@@ -337,6 +348,9 @@ class Monitoring:
             "ts": ev["ts"],
         }
         body = json.dumps(payload).encode("utf-8")
+        headers = {"Content-Type": "application/json", "User-Agent": "promenthus/0.8"}
+        if secret:
+            headers["X-Promenthus-Signature"] = sign_body(body, secret)
         entry = {
             "ts": time.time(),
             "rule": ev["rule"],
@@ -349,15 +363,16 @@ class Monitoring:
             if self._stop.is_set() and attempt > 1:
                 break
             entry["attempts"] = attempt
+            try:
+                validate_webhook_url(url, resolve_dns=True)
+            except ValueError as exc:
+                entry["status"] = None
+                entry["error"] = f"blocked webhook URL: {exc}"[:200]
+                break  # non-retryable SSRF block
             retryable = True
             try:
-                req = urllib.request.Request(
-                    url,
-                    data=body,
-                    method="POST",
-                    headers={"Content-Type": "application/json", "User-Agent": "promenthus/0.7"},
-                )
-                with urllib.request.urlopen(req, timeout=3) as res:
+                req = urllib.request.Request(url, data=body, method="POST", headers=headers)
+                with open_webhook(req, timeout=3) as res:
                     entry["status"] = res.status
                 if 200 <= entry["status"] < 300:
                     entry["error"] = None
@@ -365,7 +380,7 @@ class Monitoring:
                 entry["error"] = f"HTTP {entry['status']}"
             except urllib.error.HTTPError as exc:
                 entry["status"] = exc.code
-                entry["error"] = f"HTTP {exc.code}"
+                entry["error"] = f"HTTP {exc.code}" + (" (redirect blocked)" if 300 <= exc.code < 400 else "")
                 try:
                     exc.read()
                 except Exception:
@@ -382,14 +397,7 @@ class Monitoring:
             self._stop.wait(delay)
         ok = entry["status"] is not None and 200 <= entry["status"] < 300
         entry["dead_letter"] = not ok
-        with self._lock:
-            self._deliveries.insert(0, entry)
-            del self._deliveries[MAX_DELIVERIES:]
-        if self._store is not None:
-            try:
-                self._store.record_delivery(entry)
-            except Exception:
-                logger.exception("failed to persist webhook delivery")
+        self._record_delivery_entry(entry)
 
     def host_snapshot(self):
         with self._lock:

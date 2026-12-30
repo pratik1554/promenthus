@@ -512,7 +512,7 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(status, 404)
         finally:
             api.RULES_PATH.write_text(original, encoding="utf-8")
-            api.monitoring.update_rules(load_rules())
+            self.server.app.monitoring.update_rules(load_rules())
 
     def test_webhook_delivery_on_firing(self):
         from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -609,7 +609,7 @@ class ApiTest(unittest.TestCase):
             self.assertEqual([e["type"] for e in events[:2]], ["resolved", "firing"])
         finally:
             api.RULES_PATH.write_text(original, encoding="utf-8")
-            api.monitoring.update_rules(load_rules())
+            self.server.app.monitoring.update_rules(load_rules())
 
     def test_rule_metadata_edit_preserves_firing_state(self):
         from promenthus.rules import load_rules
@@ -648,7 +648,7 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(len([e for e in active["events"] if e["rule"] == "TestCarryState"]), 1)
         finally:
             api.RULES_PATH.write_text(original, encoding="utf-8")
-            api.monitoring.update_rules(load_rules())
+            self.server.app.monitoring.update_rules(load_rules())
 
     def test_out_of_order_and_duplicate_timestamps(self):
         batch = [
@@ -705,15 +705,15 @@ class ApiTest(unittest.TestCase):
             api.RULES_PATH.write_text(json.dumps(data), encoding="utf-8")
             st = api.RULES_PATH.stat()
             os.utime(api.RULES_PATH, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
-            api.monitoring._check_config_reload()
+            self.server.app.monitoring._check_config_reload()
             _, active = self.request("/api/alerts/active")
             self.assertIn("TestFileWatch", [r["name"] for r in active["rules"]])
         finally:
             api.RULES_PATH.write_text(original, encoding="utf-8")
             st = api.RULES_PATH.stat()
             os.utime(api.RULES_PATH, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
-            api.monitoring._check_config_reload()
-            api.monitoring.update_rules(load_rules())
+            self.server.app.monitoring._check_config_reload()
+            self.server.app.monitoring.update_rules(load_rules())
 
     def test_duplicate_rule_names_rejected_on_load(self):
         from promenthus.rules import load_rules
@@ -752,25 +752,25 @@ class ApiTest(unittest.TestCase):
     def test_alerts_routed_counter_only_counts_matched_alerts(self):
         from promenthus.router import Receiver, Router
 
-        saved_router = api.router
+        saved_router = self.server.app.router
         try:
-            api.router = Router([Receiver("only-critical", {"severity": "critical"})])
-            with api._stats_lock:
-                before = api._stats["alerts_routed"]
+            self.server.app.router = Router([Receiver("only-critical", {"severity": "critical"})])
+            with self.server.app.stats_lock:
+                before = self.server.app.stats["alerts_routed"]
             status, body = self.request("/api/alerts", "POST", {"labels": {"severity": "info"}})
             self.assertEqual(status, 200)
             self.assertFalse(body["results"][0]["routed"])
-            with api._stats_lock:
-                after_unmatched = api._stats["alerts_routed"]
+            with self.server.app.stats_lock:
+                after_unmatched = self.server.app.stats["alerts_routed"]
             self.assertEqual(after_unmatched, before)
 
             status, _ = self.request("/api/alerts", "POST", {"labels": {"severity": "critical"}})
             self.assertEqual(status, 200)
-            with api._stats_lock:
-                after_matched = api._stats["alerts_routed"]
+            with self.server.app.stats_lock:
+                after_matched = self.server.app.stats["alerts_routed"]
             self.assertEqual(after_matched, before + 1)
         finally:
-            api.router = saved_router
+            self.server.app.router = saved_router
 
     def test_delete_closes_connection_without_desync(self):
         import socket

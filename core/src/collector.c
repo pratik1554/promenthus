@@ -127,7 +127,7 @@ int promenthus_host_stats(promenthus_host_stats_t* out) {
 }
 
 #define PROC_SLOTS 1024
-#define PROC_PREV 512
+#define PROC_PREV 2048
 
 typedef struct {
     DWORD pid;
@@ -142,8 +142,11 @@ typedef struct {
     unsigned long long mem;
 } proc_item_t;
 
-static proc_prev_t g_proc_prev[PROC_PREV];
-static int g_proc_prev_n = 0;
+static proc_prev_t g_prev_a[PROC_PREV];
+static proc_prev_t g_prev_b[PROC_PREV];
+static proc_prev_t* g_prev = g_prev_a;
+static proc_prev_t* g_next = g_prev_b;
+static int g_prev_n = 0;
 static SRWLOCK g_proc_lock = SRWLOCK_INIT;
 
 int promenthus_top_processes(promenthus_process_info_t* out, int max_count, int sort_by_memory) {
@@ -159,6 +162,7 @@ int promenthus_top_processes(promenthus_process_info_t* out, int max_count, int 
 
     static proc_item_t items[PROC_SLOTS];
     int n = 0;
+    int next_n = 0;
 
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) {
@@ -191,31 +195,26 @@ int promenthus_top_processes(promenthus_process_info_t* out, int max_count, int 
             CloseHandle(h);
 
             double cpu_pct = 0.0;
-            proc_prev_t* prev = NULL;
-            for (int i = 0; i < g_proc_prev_n; i++) {
-                if (g_proc_prev[i].pid == pe.th32ProcessID) {
-                    prev = &g_proc_prev[i];
+            for (int i = 0; i < g_prev_n; i++) {
+                if (g_prev[i].pid == pe.th32ProcessID) {
+                    ULONGLONG d_cpu = cpu_100ns >= g_prev[i].cpu_100ns ? cpu_100ns - g_prev[i].cpu_100ns : 0;
+                    ULONGLONG d_ms = now_ms >= g_prev[i].wall_ms ? now_ms - g_prev[i].wall_ms : 0;
+                    if (d_ms > 0) {
+                        double cpu_seconds = (double)d_cpu / 1e7;
+                        double wall_seconds = (double)d_ms / 1000.0;
+                        cpu_pct = cpu_seconds / (wall_seconds * (double)cores) * 100.0;
+                        if (cpu_pct < 0.0) cpu_pct = 0.0;
+                        if (cpu_pct > 100.0) cpu_pct = 100.0;
+                    }
                     break;
                 }
             }
-            if (prev) {
-                ULONGLONG d_cpu = cpu_100ns >= prev->cpu_100ns ? cpu_100ns - prev->cpu_100ns : 0;
-                ULONGLONG d_ms = now_ms >= prev->wall_ms ? now_ms - prev->wall_ms : 0;
-                if (d_ms > 0) {
-                    double cpu_seconds = (double)d_cpu / 1e7;
-                    double wall_seconds = (double)d_ms / 1000.0;
-                    cpu_pct = cpu_seconds / (wall_seconds * (double)cores) * 100.0;
-                    if (cpu_pct < 0.0) cpu_pct = 0.0;
-                    if (cpu_pct > 100.0) cpu_pct = 100.0;
-                }
-                prev->cpu_100ns = cpu_100ns;
-                prev->wall_ms = now_ms;
-            } else {
-                if (g_proc_prev_n >= PROC_PREV) g_proc_prev_n = 0;
-                g_proc_prev[g_proc_prev_n].pid = pe.th32ProcessID;
-                g_proc_prev[g_proc_prev_n].cpu_100ns = cpu_100ns;
-                g_proc_prev[g_proc_prev_n].wall_ms = now_ms;
-                g_proc_prev_n++;
+            /* Carry only active PIDs into next table: exited PIDs pruned, no bulk wipe */
+            if (next_n < PROC_PREV) {
+                g_next[next_n].pid = pe.th32ProcessID;
+                g_next[next_n].cpu_100ns = cpu_100ns;
+                g_next[next_n].wall_ms = now_ms;
+                next_n++;
             }
 
             if (n < PROC_SLOTS) {
@@ -229,6 +228,12 @@ int promenthus_top_processes(promenthus_process_info_t* out, int max_count, int 
         } while (Process32NextW(snap, &pe));
     }
     CloseHandle(snap);
+    {
+        proc_prev_t* swap = g_prev;
+        g_prev = g_next;
+        g_next = swap;
+        g_prev_n = next_n;
+    }
 
     int take = max_count < n ? max_count : n;
     for (int i = 0; i < take; i++) {

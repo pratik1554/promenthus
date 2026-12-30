@@ -1,0 +1,28 @@
+[Unit]
+Description=Promenthus monitoring server
+Documentation=https://github.com/pratik1554/promenthus
+After=network.target
+
+[Service]
+Type=simple
+User=promenthus
+Group=promenthus
+WorkingDirectory=/opt/promenthus/routing
+Environment=PROMENTHUS_CORE_PATH=/opt/promenthus/build/libpromenthus-core.so
+Environment=PROMENTHUS_DB_PATH=/var/lib/promenthus/promenthus.db
+# Set a token for non-loopback exposure:
+Environment=PROMENTHUS_TOKEN=change-me-to-a-long-random-token
+ExecStart=/usr/bin/python3 -m promenthus.api --host 0.0.0.0 --port 8300
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/promenthus /opt/promenthus/routing
+
+[Install]
+WantedBy=multi-user.target

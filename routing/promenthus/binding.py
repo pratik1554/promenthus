@@ -196,17 +196,106 @@ class Core:
         ]
 
 
-def load_core(path=None):
+class IsolatedCore:
+    """Owns a private promenthus_ctx_t C instance (64 lock-striped shards)."""
+
+    def __init__(self, lib):
+        self._lib = lib
+        lib.promenthus_create.restype = ctypes.c_void_p
+        lib.promenthus_create.argtypes = []
+        lib.promenthus_destroy.argtypes = [ctypes.c_void_p]
+        lib.promenthus_destroy.restype = None
+        lib.promenthus_ctx_ingest_sample.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_double, ctypes.c_longlong]
+        lib.promenthus_ctx_ingest_sample.restype = ctypes.c_int
+        lib.promenthus_ctx_ingest_batch.argtypes = [ctypes.c_void_p, ctypes.POINTER(SampleIn), ctypes.c_int]
+        lib.promenthus_ctx_ingest_batch.restype = ctypes.c_int
+        lib.promenthus_ctx_query_last.argtypes = [
+            ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_longlong)
+        ]
+        lib.promenthus_ctx_query_last.restype = ctypes.c_int
+        lib.promenthus_ctx_query_range.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(Point), ctypes.c_int]
+        lib.promenthus_ctx_query_range.restype = ctypes.c_int
+        lib.promenthus_ctx_series_count.argtypes = [ctypes.c_void_p]
+        lib.promenthus_ctx_series_count.restype = ctypes.c_int
+        lib.promenthus_ctx_series_name.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+        lib.promenthus_ctx_series_name.restype = ctypes.c_int
+
+        self._ctx = lib.promenthus_create()
+        if not self._ctx:
+            raise CoreError("promenthus_create returned NULL")
+
+    def close(self):
+        if getattr(self, "_ctx", None):
+            self._lib.promenthus_destroy(self._ctx)
+            self._ctx = None
+
+    def __del__(self):
+        self.close()
+
+    def ingest_sample(self, name, value, ts):
+        rc = self._lib.promenthus_ctx_ingest_sample(self._ctx, name.encode("utf-8"), float(value), int(ts))
+        if rc != 0:
+            raise CoreError(f"ctx ingest_sample failed with code {rc}")
+
+    def ingest_batch(self, samples):
+        items = list(samples)
+        if not items:
+            return 0
+        arr = (SampleIn * len(items))()
+        names = []
+        for i, (name, value, ts) in enumerate(items):
+            encoded = name.encode("utf-8")
+            names.append(encoded)
+            arr[i].name = encoded
+            arr[i].value = float(value)
+            arr[i].ts = int(ts)
+        rc = self._lib.promenthus_ctx_ingest_batch(self._ctx, arr, len(items))
+        if rc != 0:
+            raise CoreError(f"ctx ingest_batch failed with code {rc}")
+        return len(items)
+
+    def query_last(self, name):
+        value = ctypes.c_double()
+        ts = ctypes.c_longlong()
+        rc = self._lib.promenthus_ctx_query_last(self._ctx, name.encode("utf-8"), ctypes.byref(value), ctypes.byref(ts))
+        if rc != 0:
+            return None
+        return {"value": value.value, "ts": ts.value}
+
+    def query_range(self, name, limit=MAX_POINTS):
+        limit = max(1, min(int(limit), MAX_POINTS))
+        buf = (Point * limit)()
+        n = self._lib.promenthus_ctx_query_range(self._ctx, name.encode("utf-8"), buf, limit)
+        if n < 0:
+            return None
+        merged = {}
+        for i in range(n):
+            merged[buf[i].ts] = buf[i].value
+        return [{"value": merged[ts], "ts": ts} for ts in sorted(merged)]
+
+    def series_count(self):
+        return self._lib.promenthus_ctx_series_count(self._ctx)
+
+
+def _load_lib(path=None):
     if path is None:
         path = os.environ.get("PROMENTHUS_CORE_PATH")
     if path:
-        return Core(ctypes.CDLL(str(path)))
+        return ctypes.CDLL(str(path))
     lib_name = _LIB_NAMES.get(sys.platform)
     if lib_name is None:
         raise CoreError(f"unsupported platform: {sys.platform}")
     for d in _candidate_dirs():
         candidate = d / lib_name
         if candidate.exists():
-            return Core(ctypes.CDLL(str(candidate)))
+            return ctypes.CDLL(str(candidate))
     searched = "\n".join(str(d / lib_name) for d in _candidate_dirs())
     raise CoreError(f"{lib_name} not found. Build the C core first. Searched:\n{searched}")
+
+
+def load_isolated_core(path=None):
+    return IsolatedCore(_load_lib(path))
+
+
+def load_core(path=None):
+    return Core(_load_lib(path))

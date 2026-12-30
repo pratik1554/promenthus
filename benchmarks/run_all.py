@@ -190,12 +190,12 @@ def main():
     ts_vals = [t["samples_per_sec"] for t in ts]
     horizontal_bar_chart(
         "Native C — parallel writer scaling (samples/s)",
-        "Disjoint series per thread · measures global writer-lock serialization honestly",
+        "Disjoint series per thread · 64-shard lock-striped C core",
         ts_labels,
         ts_vals,
         [f"{fmt_compact(v)} samples/s" for v in ts_vals],
         RESULTS / "thread_scaling.svg",
-        accent_note="Flat scaling reflects the single process-wide writer lock (see benchmarks/README.md).",
+        accent_note="v0.8 64-shard striping scales with writers (was flat/declining under a single global lock in v0.7).",
     )
 
     card = native["cardinality"]

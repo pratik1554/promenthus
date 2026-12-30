@@ -1,0 +1,14 @@
+.git
+.github
+build
+build-*
+ui/node_modules
+ui/dist
+routing/data
+__pycache__
+**/__pycache__
+*.pyc
+benchmarks/results
+docs/screenshots
+routing/tests
+core/tests

@@ -19,6 +19,10 @@ jobs:
         working-directory: routing
         run: python -m unittest discover -s tests -t . -v
 
+      - name: UI unit tests (Node built-in test runner, zero npm test deps)
+        shell: powershell
+        run: node --test ui/tests/format.test.mjs
+
   build-test-ubuntu:
     runs-on: ubuntu-24.04
     steps:
@@ -33,6 +37,9 @@ jobs:
       - name: Python tests
         working-directory: routing
         run: python3 -m unittest discover -s tests -t . -v
+
+      - name: UI unit tests
+        run: node --test ui/tests/format.test.mjs
 
       - name: Native benchmark smoke test
         timeout-minutes: 3
@@ -55,19 +62,18 @@ jobs:
           cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCMAKE_C_COMPILER=clang -DPROMENTHUS_SANITIZE=address,undefined
           cmake --build build-asan
-      - name: Run C harness + concurrency stress test under ASan/UBSan
+      - name: Run C unit + ctx + concurrency stress tests under ASan/UBSan
         run: ctest --test-dir build-asan --output-on-failure
 
   thread-sanitizer:
     runs-on: ubuntu-24.04
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - name: Install clang
         run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build
       - name: Allow TSan shadow memory mappings on hosted runner
         run: sudo sysctl -w vm.mmap_rnd_bits=28
-      - name: Build and run C concurrency tests under ThreadSanitizer
+      - name: Build and run C concurrency tests under ThreadSanitizer (blocking gate)
         run: |
           cmake -S . -B build-tsan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCMAKE_C_COMPILER=clang -DPROMENTHUS_SANITIZE=thread
@@ -84,11 +90,11 @@ jobs:
           python3 -m pip install --break-system-packages coverage
       - name: Build C core for tests
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
-      - name: Run Python tests under coverage
+      - name: Run Python tests under coverage (gate: 80%)
         working-directory: routing
         run: |
           python3 -m coverage run --source=promenthus -m unittest discover -s tests -t .
-          python3 -m coverage report --fail-under=65
+          python3 -m coverage report --fail-under=80
           python3 -m coverage html -d coverage-html
       - name: Upload coverage report
         uses: actions/upload-artifact@v4

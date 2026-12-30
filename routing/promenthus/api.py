@@ -37,6 +37,8 @@ DEFAULT_SERIES_LIMIT = 500
 MAX_THREADS = 256
 REQUEST_TIMEOUT = 15
 
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
 _BUSY = b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 
 SERIES_NAME_RE = re.compile(r"^[A-Za-z_:][A-Za-z0-9_.:-]{0,127}$")
@@ -62,30 +64,47 @@ CONTENT_TYPES = {
     ".ico": "image/x-icon",
 }
 
-core = None
-router = None
-monitoring = None
-store = None
-api_token = None
-start_time = time.time()
-_stats = {"samples_ingested": 0, "alerts_routed": 0}
-_stats_lock = threading.Lock()
-_rules_lock = threading.Lock()
-_sim_lock = threading.Lock()
-_sim_active = {"cpu": False, "io": False}
-_series_cache = {"count": -1, "names": []}
-_series_cache_lock = threading.Lock()
-_metrics_cache = {"at": 0.0, "body": b""}
-_metrics_cache_lock = threading.Lock()
+
+class AppState:
+    """Per-server state container — supports independent server instances without shared globals."""
+
+    def __init__(self, enable_simulate=True):
+        self.core = None
+        self.router = None
+        self.monitoring = None
+        self.store = None
+        self.token = None
+        self.stats = {"samples_ingested": 0, "alerts_routed": 0}
+        self.stats_lock = threading.Lock()
+        self.rules_lock = threading.Lock()
+        self.sim_lock = threading.Lock()
+        self.sim_active = {"cpu": False, "io": False}
+        self.series_cache = {"count": -1, "names": []}
+        self.series_cache_lock = threading.Lock()
+        self.metrics_cache = {"at": 0.0, "body": b""}
+        self.metrics_cache_lock = threading.Lock()
+        self.start_time = time.time()
+        self.enable_simulate = enable_simulate
+
+    def bump_stats(self, key, amount):
+        with self.stats_lock:
+            self.stats[key] += amount
+
+    def read_counters(self):
+        with self.stats_lock:
+            return dict(self.stats)
+
+    def all_series_names(self):
+        count = self.core.series_count()
+        with self.series_cache_lock:
+            if self.series_cache["count"] != count:
+                self.series_cache["names"] = self.core.series()
+                self.series_cache["count"] = count
+            return self.series_cache["names"]
 
 
-def _all_series_names():
-    count = core.series_count()
-    with _series_cache_lock:
-        if _series_cache["count"] != count:
-            _series_cache["names"] = core.series()
-            _series_cache["count"] = count
-        return _series_cache["names"]
+def _error(message, status=400):
+    return {"error": message}, status
 
 
 def _prom_name(name):
@@ -97,24 +116,11 @@ def _prom_name(name):
     return clean
 
 
-def _bump(key, amount):
-    with _stats_lock:
-        _stats[key] += amount
-
-
-def _read_counters():
-    with _stats_lock:
-        return dict(_stats)
-
-
-def _error(message, status=400):
-    return {"error": message}, status
-
-
 class Server(ThreadingHTTPServer):
     allow_reuse_address = True
     request_queue_size = 128
     daemon_threads = True
+    app = None
     monitoring = None
     store = None
 
@@ -144,18 +150,23 @@ class Server(ThreadingHTTPServer):
 
     def service_actions(self):
         super().service_actions()
-        if self.monitoring is not None and not self.monitoring.enabled:
-            self.monitoring.maintenance()
+        mon = self.app.monitoring if self.app is not None else self.monitoring
+        if mon is not None and not mon.enabled:
+            mon.maintenance()
 
     def server_close(self):
-        if self.monitoring is not None:
-            self.monitoring.stop()
-        if self.store is not None:
+        app = self.app
+        mon = app.monitoring if app is not None else self.monitoring
+        store = app.store if app is not None else self.store
+        if mon is not None:
+            mon.stop()
+        if store is not None:
             try:
-                self.store.save_meta("stats", _read_counters())
+                if app is not None:
+                    store.save_meta("stats", app.read_counters())
             except Exception:
                 pass
-            self.store.close()
+            store.close()
         super().server_close()
 
 
@@ -164,6 +175,10 @@ class Handler(BaseHTTPRequestHandler):
     timeout = REQUEST_TIMEOUT
     server_version = "promenthus"
     sys_version = ""
+
+    @property
+    def app(self):
+        return self.server.app
 
     def version_string(self):
         return self.server_version
@@ -211,10 +226,11 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _authorized(self):
-        if not api_token:
+        token = self.app.token
+        if not token:
             return True
         supplied = self.headers.get("X-Promenthus-Token", "")
-        return hmac.compare_digest(supplied, api_token)
+        return hmac.compare_digest(supplied, token)
 
     def _origin_ok(self):
         origin = self.headers.get("Origin")
@@ -270,6 +286,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         query = parse_qs(parsed.query)
+        app = self.app
         if (path == "/metrics" or path.startswith("/api/")) and not self._authorized():
             self._send_json({"error": "unauthorized"}, 401)
             return
@@ -277,29 +294,34 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self._get_health()
         elif path == "/api/version":
-            self._send_json({"core": core.version(), "api": f"promenthus {__version__}"})
+            self._send_json({"core": app.core.version(), "api": f"promenthus {__version__}"})
         elif path == "/api/stats":
             self._get_stats()
         elif path == "/api/host":
-            if monitoring is not None:
-                self._send_json(monitoring.host_snapshot())
+            if app.monitoring is not None:
+                self._send_json(app.monitoring.host_snapshot())
             else:
                 self._send_json({"interval_seconds": None, "collector_running": False, "stats": None})
         elif path == "/api/alerts/active":
-            if monitoring is not None:
-                self._send_json(monitoring.alert_state())
+            if app.monitoring is not None:
+                self._send_json(app.monitoring.alert_state())
             else:
                 self._send_json({"rules": [], "events": [], "deliveries": [], "anomalies": [], "silences": []})
         elif path == "/api/receivers":
             self._send_json(
-                {"receivers": [{"name": r.name, "matchers": r.matchers, "webhook": r.webhook} for r in router.receivers]}
+                {
+                    "receivers": [
+                        {"name": r.name, "matchers": r.matchers, "webhook": r.webhook}
+                        for r in app.router.receivers
+                    ]
+                }
             )
         elif path == "/api/processes":
             self._get_processes(query)
         elif path == "/api/suggest":
             self._get_suggest(query)
         elif path == "/api/silences":
-            self._send_json({"silences": monitoring.silence_list() if monitoring else []})
+            self._send_json({"silences": app.monitoring.silence_list() if app.monitoring else []})
         elif path == "/api/series":
             self._get_series(query)
         elif path == "/api/last":
@@ -324,8 +346,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _get_health(self):
         body = {"status": "ok", "time": time.time()}
-        if monitoring is not None:
-            h = monitoring.health()
+        mon = self.app.monitoring
+        if mon is not None:
+            h = mon.health()
             body.update(
                 {
                     "collector_enabled": h["collector_enabled"],
@@ -341,21 +364,21 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(body)
 
     def _get_stats(self):
-        with _stats_lock:
-            counters = dict(_stats)
+        app = self.app
         self._send_json(
             {
-                "series_count": core.series_count(),
-                "samples_ingested": counters["samples_ingested"],
+                "series_count": app.core.series_count(),
+                "samples_ingested": app.read_counters()["samples_ingested"],
                 "counts_host_samples": True,
-                "alerts_routed": counters["alerts_routed"],
-                "uptime_seconds": time.time() - start_time,
-                "core_version": core.version(),
+                "alerts_routed": app.read_counters()["alerts_routed"],
+                "uptime_seconds": time.time() - app.start_time,
+                "core_version": app.core.version(),
                 "api_version": __version__,
             }
         )
 
     def _get_processes(self, query):
+        app = self.app
         try:
             limit = int(query.get("limit", ["10"])[0])
         except ValueError:
@@ -368,13 +391,14 @@ class Handler(BaseHTTPRequestHandler):
         if sort not in ("cpu", "memory"):
             self._send_json(*_error("sort must be 'cpu' or 'memory'"))
             return
-        procs = core.top_processes(limit, sort_by_memory=(sort == "memory"))
+        procs = app.core.top_processes(limit, sort_by_memory=(sort == "memory"))
         if procs is None:
             self._send_json(*_error("process telemetry unavailable", 503))
             return
         self._send_json({"processes": procs, "sort": sort})
 
     def _get_suggest(self, query):
+        app = self.app
         series = query.get("series", [None])[0]
         if not series:
             self._send_json(*_error("missing series parameter"))
@@ -387,7 +411,7 @@ class Handler(BaseHTTPRequestHandler):
         if not math.isfinite(pct) or pct < 1 or pct > 99.9:
             self._send_json(*_error("percentile must be between 1 and 99.9"))
             return
-        points = core.query_range(series, MAX_QUERY_LIMIT)
+        points = app.core.query_range(series, MAX_QUERY_LIMIT)
         if points is None:
             self._send_json(*_error(f"series '{series}' not found", 404))
             return
@@ -398,6 +422,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json({"series": series, "percentile": pct, "value": value})
 
     def _get_series(self, query):
+        app = self.app
         try:
             offset = int(query.get("offset", ["0"])[0])
             limit = int(query.get("limit", [str(DEFAULT_SERIES_LIMIT)])[0])
@@ -410,11 +435,11 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
         q = query.get("q", [""])[0].lower()
-        names = _all_series_names()
+        names = app.all_series_names()
         if q:
             names = [n for n in names if q in n.lower()]
         page = names[offset : offset + limit]
-        series = [{"name": n, **(core.query_last(n) or {})} for n in page]
+        series = [{"name": n, **(app.core.query_last(n) or {})} for n in page]
         self._send_json({"series": series, "total": len(names), "offset": offset, "limit": limit})
 
     def _get_last(self, query):
@@ -422,7 +447,7 @@ class Handler(BaseHTTPRequestHandler):
         if not name:
             self._send_json(*_error("missing name parameter"))
             return
-        last = core.query_last(name)
+        last = self.app.core.query_last(name)
         if last is None:
             self._send_json(*_error(f"series '{name}' not found", 404))
         else:
@@ -443,15 +468,16 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self._send_json(*_error("limit must be a positive integer"))
             return
-        points = core.query_range(name, min(limit, MAX_QUERY_LIMIT))
+        points = self.app.core.query_range(name, min(limit, MAX_QUERY_LIMIT))
         if points is None:
             self._send_json(*_error(f"series '{name}' not found", 404))
         else:
             self._send_json({"name": name, "points": points})
 
     def _get_query_range(self, name, query):
+        app = self.app
         now = time.time()
-        if store is None:
+        if app.store is None:
             self._send_json(*_error("persistence store not available", 503))
             return
         try:
@@ -476,27 +502,47 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, KeyError):
             self._send_json(*_error("hours must be in (0, 720] or since a unix timestamp in (0, now)"))
             return
-        points, source = store.range_query(name, since_ts, until_ts, max_points)
-        if not points and core.query_last(name) is None:
+        points, source = app.store.range_query(name, since_ts, until_ts, max_points)
+        if not points and app.core.query_last(name) is None:
             self._send_json(*_error(f"series '{name}' not found", 404))
             return
-        self._send_json(
-            {"name": name, "points": points, "source": source, "count": len(points)}
-        )
+        self._send_json({"name": name, "points": points, "source": source, "count": len(points)})
 
     def _get_metrics(self):
+        app = self.app
         now = time.time()
-        with _metrics_cache_lock:
-            if now - _metrics_cache["at"] > 1.0:
-                _metrics_cache["body"] = _render_metrics()
-                _metrics_cache["at"] = now
-            body = _metrics_cache["body"]
+        with app.metrics_cache_lock:
+            if now - app.metrics_cache["at"] > 1.0:
+                app.metrics_cache["body"] = self._render_metrics()
+                app.metrics_cache["at"] = now
+            body = app.metrics_cache["body"]
         self.send_response(200)
         self._send_common_headers()
         self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _render_metrics(self):
+        app = self.app
+        lines = [
+            "# HELP promenthus_series_count Number of active time series",
+            "# TYPE promenthus_series_count gauge",
+            f"promenthus_series_count {app.core.series_count()}",
+        ]
+        counters = app.read_counters()
+        lines += [
+            "# TYPE promenthus_samples_ingested_total counter",
+            f"promenthus_samples_ingested_total {counters['samples_ingested']}",
+            "# TYPE promenthus_alerts_routed_total counter",
+            f"promenthus_alerts_routed_total {counters['alerts_routed']}",
+        ]
+        for name in app.all_series_names():
+            last = app.core.query_last(name)
+            if last is None:
+                continue
+            lines.append(f"{_prom_name(name)} {last['value']}")
+        return ("\n".join(lines) + "\n").encode("utf-8")
 
     # ---------- POST ----------
 
@@ -539,6 +585,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             self._send_json({"error": "unauthorized"}, 401)
             return
+        if not self._origin_ok():
+            self._send_json(*_error("cross-origin requests are not allowed", 403))
+            return
         if parsed.path.startswith("/api/rules/"):
             self._delete_rule(urllib.parse.unquote(parsed.path[len("/api/rules/"):]))
         elif parsed.path.startswith("/api/silences/"):
@@ -547,6 +596,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(*_error("not found", 404))
 
     def _post_alerts(self):
+        app = self.app
         payload, err, code = self._read_json()
         if err:
             self._send_json(*_error(err, code))
@@ -556,14 +606,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(*_error("body must be an alert object or a non-empty list of alert objects"))
             return
         try:
-            results = [router.route(a) for a in alerts]
+            results = [app.router.route(a) for a in alerts]
         except ValueError as exc:
             self._send_json(*_error(str(exc)))
             return
-        _bump("alerts_routed", sum(1 for r in results if r["routed"]))
+        app.bump_stats("alerts_routed", sum(1 for r in results if r["routed"]))
         self._send_json({"results": results})
 
     def _post_samples(self):
+        app = self.app
         payload, err, code = self._read_json()
         if err:
             self._send_json(*_error(err, code))
@@ -609,8 +660,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(*_error("sample.ts must be between 0 and one day in the future"))
                 return
             samples.append((name, fvalue, ts))
+        mon = app.monitoring
+        if mon is None:
+            self._send_json(*_error("ingest pipeline not available", 503))
+            return
         try:
-            ingested = monitoring.ingest(samples)
+            ingested = mon.ingest(samples)
         except ArchivedBucketError as exc:
             self._send_json(*_error(str(exc), 409))
             return
@@ -620,16 +675,16 @@ class Handler(BaseHTTPRequestHandler):
         except CoreError as exc:
             self._send_json(*_error(str(exc), 507))
             return
-        if monitoring is not None:
-            try:
-                monitoring.evaluate_now()
-            except Exception:
-                logger.exception("rule evaluation after ingest failed")
+        try:
+            mon.evaluate_now()
+        except Exception:
+            logger.exception("rule evaluation after ingest failed")
         self._send_json({"ingested": ingested})
 
     # ---------- rules CRUD ----------
 
     def _post_rules(self):
+        app = self.app
         payload, err, code = self._read_json()
         if err:
             self._send_json(*_error(err, code))
@@ -639,17 +694,18 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             self._send_json(*_error(str(exc)))
             return
-        with _rules_lock:
-            rules = monitoring.engine.rules
+        with app.rules_lock:
+            rules = app.monitoring.engine.rules
             if any(r.name == rule.name for r in rules):
                 self._send_json(*_error(f"rule '{rule.name}' already exists", 409))
                 return
             new_rules = list(rules) + [rule]
             dump_rules(new_rules)
-            monitoring.update_rules(new_rules)
+            app.monitoring.update_rules(new_rules)
         self._send_json({"rule": rule_to_dict(rule)}, 201)
 
     def _put_rule(self, name):
+        app = self.app
         payload, err, code = self._read_json()
         if err:
             self._send_json(*_error(err, code))
@@ -664,8 +720,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             self._send_json(*_error(str(exc)))
             return
-        with _rules_lock:
-            rules = monitoring.engine.rules
+        with app.rules_lock:
+            rules = app.monitoring.engine.rules
             idx = next((i for i, r in enumerate(rules) if r.name == name), None)
             if idx is None:
                 self._send_json(*_error(f"rule '{name}' not found", 404))
@@ -673,23 +729,25 @@ class Handler(BaseHTTPRequestHandler):
             new_rules = list(rules)
             new_rules[idx] = rule
             dump_rules(new_rules)
-            monitoring.update_rules(new_rules)
+            app.monitoring.update_rules(new_rules)
         self._send_json({"rule": rule_to_dict(rule)})
 
     def _delete_rule(self, name):
-        with _rules_lock:
-            rules = monitoring.engine.rules
+        app = self.app
+        with app.rules_lock:
+            rules = app.monitoring.engine.rules
             new_rules = [r for r in rules if r.name != name]
             if len(new_rules) == len(rules):
                 self._send_json(*_error(f"rule '{name}' not found", 404))
                 return
             dump_rules(new_rules)
-            monitoring.update_rules(new_rules)
+            app.monitoring.update_rules(new_rules)
         self._send_json({"deleted": name})
 
     # ---------- silences ----------
 
     def _post_silences(self):
+        app = self.app
         payload, err, code = self._read_json()
         if err:
             self._send_json(*_error(err, code))
@@ -699,23 +757,28 @@ class Handler(BaseHTTPRequestHandler):
             return
         rule = payload.get("rule")
         minutes = payload.get("minutes", 15)
-        if not isinstance(rule, str) or not any(r.name == rule for r in monitoring.engine.rules):
+        if not isinstance(rule, str) or not any(r.name == rule for r in app.monitoring.engine.rules):
             self._send_json(*_error(f"rule '{rule}' not found", 404))
             return
         if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or not (1 <= float(minutes) <= 1440):
             self._send_json(*_error("minutes must be between 1 and 1440"))
             return
         until = time.time() + float(minutes) * 60
-        monitoring.set_silence(rule, until)
+        app.monitoring.set_silence(rule, until)
         self._send_json({"rule": rule, "until": until}, 201)
 
     def _delete_silence(self, name):
-        monitoring.clear_silence(name)
+        self.app.monitoring.clear_silence(name)
         self._send_json({"cleared": name})
 
     # ---------- load simulator ----------
 
     def _post_simulate(self):
+        app = self.app
+        if not app.enable_simulate:
+            self.close_connection = True
+            self._send_json(*_error("load simulator is disabled (pass --enable-simulate to enable)", 403))
+            return
         payload, err, code = self._read_json()
         if err:
             self._send_json(*_error(err, code))
@@ -737,50 +800,28 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(*_error("intensity must be in (0, 1]"))
             return
         intensity = float(intensity)
-        with _sim_lock:
-            if _sim_active[kind]:
+        with app.sim_lock:
+            if app.sim_active[kind]:
                 self._send_json(*_error(f"a {kind} simulation is already running", 409))
                 return
-            _sim_active[kind] = True
+            app.sim_active[kind] = True
         try:
             if kind == "cpu":
                 cores = os.cpu_count() or 2
                 workers = max(1, min(int(round(cores * intensity)), 8))
                 procs = [_spawn_cpu_burner(seconds) for _ in range(workers)]
-                threading.Thread(target=_reap, args=("cpu", procs), daemon=True).start()
+                threading.Thread(target=_reap, args=(app, "cpu", procs), daemon=True).start()
                 self._send_json({"started": "cpu", "seconds": seconds, "workers": workers})
             else:
-                threading.Thread(target=_io_burner, args=(seconds, intensity), daemon=True).start()
+                threading.Thread(target=_io_burner, args=(app, seconds, intensity), daemon=True).start()
                 self._send_json({"started": "io", "seconds": seconds})
         except Exception as exc:
-            with _sim_lock:
-                _sim_active[kind] = False
+            with app.sim_lock:
+                app.sim_active[kind] = False
             self._send_json(*_error(f"failed to start simulation: {exc}", 500))
 
     def log_message(self, fmt, *args):
         print(f"[api] {self.address_string()} {fmt % args}")
-
-
-def _render_metrics():
-    lines = [
-        "# HELP promenthus_series_count Number of active time series",
-        "# TYPE promenthus_series_count gauge",
-        f"promenthus_series_count {core.series_count()}",
-    ]
-    with _stats_lock:
-        counters = dict(_stats)
-    lines += [
-        "# TYPE promenthus_samples_ingested_total counter",
-        f"promenthus_samples_ingested_total {counters['samples_ingested']}",
-        "# TYPE promenthus_alerts_routed_total counter",
-        f"promenthus_alerts_routed_total {counters['alerts_routed']}",
-    ]
-    for name in _all_series_names():
-        last = core.query_last(name)
-        if last is None:
-            continue
-        lines.append(f"{_prom_name(name)} {last['value']}")
-    return ("\n".join(lines) + "\n").encode("utf-8")
 
 
 def _spawn_cpu_burner(seconds):
@@ -794,16 +835,16 @@ def _spawn_cpu_burner(seconds):
     )
 
 
-def _reap(kind, procs):
+def _reap(app, kind, procs):
     try:
         for p in procs:
             p.wait()
     finally:
-        with _sim_lock:
-            _sim_active[kind] = False
+        with app.sim_lock:
+            app.sim_active[kind] = False
 
 
-def _io_burner(seconds, intensity):
+def _io_burner(app, seconds, intensity):
     path = os.path.join(tempfile.gettempdir(), f"promenthus-sim-{os.getpid()}.bin")
     chunk = os.urandom(int(1024 * 1024 * max(0.1, intensity)))
     end = time.time() + seconds
@@ -822,42 +863,51 @@ def _io_burner(seconds, intensity):
             os.remove(path)
         except OSError:
             pass
-        with _sim_lock:
-            _sim_active["io"] = False
+        with app.sim_lock:
+            app.sim_active["io"] = False
 
 
-def create_server(host="127.0.0.1", port=8300, interval=2.0, collector=True, token=None, db_path=None):
-    global core, router, monitoring, api_token, store
-    if core is None:
-        core = load_core()
-    if router is None:
-        router = Router.from_config()
-    api_token = token
+def create_server(
+    host="127.0.0.1",
+    port=8300,
+    interval=2.0,
+    collector=True,
+    token=None,
+    db_path=None,
+    enable_simulate=None,
+):
+    if enable_simulate is None:
+        enable_simulate = host in LOOPBACK_HOSTS
+    state = AppState(enable_simulate=enable_simulate)
+    state.core = load_core()
+    state.router = Router.from_config()
+    state.token = token
     resolved_db = db_path or os.environ.get("PROMENTHUS_DB_PATH") or str(DEFAULT_DB_PATH)
-    store = Store(resolved_db)
+    state.store = Store(resolved_db)
     try:
-        store.restore_series(core)
+        state.store.restore_series(state.core)
     except Exception:
         logger.exception("restoring series from SQLite failed")
-    saved_stats = store.load_meta("stats") or {}
+    saved_stats = state.store.load_meta("stats") or {}
     if isinstance(saved_stats, dict) and saved_stats:
-        with _stats_lock:
+        with state.stats_lock:
             for key in ("samples_ingested", "alerts_routed"):
                 if isinstance(saved_stats.get(key), (int, float)):
-                    _stats[key] = int(saved_stats[key])
-    server = Server((host, port), Handler)
-    server.store = store
-    monitoring = Monitoring(
-        core,
-        router,
+                    state.stats[key] = int(saved_stats[key])
+    state.monitoring = Monitoring(
+        state.core,
+        state.router,
         interval=interval,
-        stats_bump=_bump,
-        store=store,
-        stats_provider=_read_counters,
+        stats_bump=state.bump_stats,
+        store=state.store,
+        stats_provider=state.read_counters,
     )
-    server.monitoring = monitoring
+    server = Server((host, port), Handler)
+    server.app = state
+    server.monitoring = state.monitoring
+    server.store = state.store
     if collector:
-        monitoring.start()
+        state.monitoring.start()
     return server
 
 
@@ -869,9 +919,15 @@ def main(argv=None):
     parser.add_argument("--no-collector", action="store_true", help="disable the host collector")
     parser.add_argument("--token", default=os.environ.get("PROMENTHUS_TOKEN"), help="API token (or PROMENTHUS_TOKEN)")
     parser.add_argument("--db-path", default=os.environ.get("PROMENTHUS_DB_PATH"), help="SQLite database path")
+    parser.add_argument(
+        "--enable-simulate",
+        action="store_true",
+        default=os.environ.get("PROMENTHUS_ENABLE_SIMULATE", "").lower() in ("1", "true", "yes"),
+        help="enable the load simulator (required on non-loopback binds)",
+    )
     args = parser.parse_args(argv)
 
-    if args.host not in ("127.0.0.1", "localhost", "::1") and not args.token:
+    if args.host not in LOOPBACK_HOSTS and not args.token:
         print("WARNING: binding to a non-loopback address without --token exposes the API to the network")
 
     server = create_server(
@@ -881,9 +937,10 @@ def main(argv=None):
         collector=not args.no_collector,
         token=args.token,
         db_path=args.db_path,
+        enable_simulate=True if args.enable_simulate else None,
     )
     print(f"promenthus api listening on http://{args.host}:{server.server_address[1]}")
-    print(f"core: {core.version()}")
+    print(f"core: {server.app.core.version()}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

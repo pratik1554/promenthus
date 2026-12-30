@@ -219,7 +219,7 @@ int promenthus_host_stats(promenthus_host_stats_t* out) {
 
 /* ---------- Top processes ---------- */
 
-#define PROC_PREV 512
+#define PROC_PREV 2048
 #define PROC_SLOTS 1024
 
 typedef struct {
@@ -235,8 +235,11 @@ typedef struct {
     unsigned long long mem;
 } proc_item_t;
 
-static proc_prev_t g_proc_prev[PROC_PREV];
-static int g_proc_prev_n = 0;
+static proc_prev_t g_prev_a[PROC_PREV];
+static proc_prev_t g_prev_b[PROC_PREV];
+static proc_prev_t* g_prev = g_prev_a;
+static proc_prev_t* g_next = g_prev_b;
+static int g_prev_n = 0;
 
 static unsigned long long now_ms(void) {
     struct timespec ts;
@@ -293,6 +296,7 @@ int promenthus_top_processes(promenthus_process_info_t* out, int max_count, int 
 
     static proc_item_t items[PROC_SLOTS];
     int n = 0;
+    int next_n = 0;
     DIR* d = opendir("/proc");
     if (!d) {
         pthread_mutex_unlock(&g_proc_lock);
@@ -320,29 +324,23 @@ int promenthus_top_processes(promenthus_process_info_t* out, int max_count, int 
         if (name[0] == '\0') snprintf(name, sizeof(name), "pid-%d", pid);
 
         double cpu_pct = 0.0;
-        proc_prev_t* prev = NULL;
-        for (int i = 0; i < g_proc_prev_n; i++) {
-            if (g_proc_prev[i].pid == pid) {
-                prev = &g_proc_prev[i];
+        for (int i = 0; i < g_prev_n; i++) {
+            if (g_prev[i].pid == pid) {
+                if (g_prev[i].wall_ms > 0 && wall > g_prev[i].wall_ms && ticks >= g_prev[i].ticks) {
+                    double d_cpu = (double)(ticks - g_prev[i].ticks) / (double)hz;
+                    double d_wall = (double)(wall - g_prev[i].wall_ms) / 1000.0;
+                    cpu_pct = d_cpu / (d_wall * (double)cores) * 100.0;
+                    if (cpu_pct < 0.0) cpu_pct = 0.0;
+                    if (cpu_pct > 100.0) cpu_pct = 100.0;
+                }
                 break;
             }
         }
-        if (prev) {
-            if (prev->wall_ms > 0 && wall > prev->wall_ms && ticks >= prev->ticks) {
-                double d_cpu = (double)(ticks - prev->ticks) / (double)hz;
-                double d_wall = (double)(wall - prev->wall_ms) / 1000.0;
-                cpu_pct = d_cpu / (d_wall * (double)cores) * 100.0;
-                if (cpu_pct < 0.0) cpu_pct = 0.0;
-                if (cpu_pct > 100.0) cpu_pct = 100.0;
-            }
-            prev->ticks = ticks;
-            prev->wall_ms = wall;
-        } else {
-            if (g_proc_prev_n >= PROC_PREV) g_proc_prev_n = 0;
-            g_proc_prev[g_proc_prev_n].pid = pid;
-            g_proc_prev[g_proc_prev_n].ticks = ticks;
-            g_proc_prev[g_proc_prev_n].wall_ms = wall;
-            g_proc_prev_n++;
+        if (next_n < PROC_PREV) {
+            g_next[next_n].pid = pid;
+            g_next[next_n].ticks = ticks;
+            g_next[next_n].wall_ms = wall;
+            next_n++;
         }
 
         proc_item_t* it = &items[n++];
@@ -353,6 +351,12 @@ int promenthus_top_processes(promenthus_process_info_t* out, int max_count, int 
         it->mem = rss;
     }
     closedir(d);
+    {
+        proc_prev_t* swap = g_prev;
+        g_prev = g_next;
+        g_next = swap;
+        g_prev_n = next_n;
+    }
 
     int take = max_count < n ? max_count : n;
     for (int i = 0; i < take; i++) {

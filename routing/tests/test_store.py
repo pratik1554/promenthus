@@ -243,7 +243,7 @@ class PersistenceRestartTest(unittest.TestCase):
         hook_url = f"http://127.0.0.1:{hook.server_address[1]}/notify"
 
         s1, t1 = self._start()
-        orig_router = api.monitoring.router
+        orig_router = s1.monitoring.router
         try:
             p1 = s1.server_address[1]
             # ~58 minutes ago samples + a fresh one
@@ -265,8 +265,8 @@ class PersistenceRestartTest(unittest.TestCase):
             # fire a rule event (and real webhook delivery) for persistence
             from promenthus.router import Receiver, Router
 
-            api.monitoring.router = Router([Receiver("hook", {}, webhook=hook_url)])
-            api.monitoring.engine = RuleEngine(
+            s1.monitoring.router = Router([Receiver("hook", {}, webhook=hook_url)])
+            s1.monitoring.engine = RuleEngine(
                 [Rule("PersistRule", "persist.series", ">=", 10, 0, "critical", "persist test")]
             )
             self._call(p1, "/api/samples", "POST", {"name": "persist.series", "value": 50, "ts": int(time.time())})
@@ -275,7 +275,7 @@ class PersistenceRestartTest(unittest.TestCase):
             deadline = time.time() + 4
             delivered = False
             while time.time() < deadline and not delivered:
-                st = api.monitoring.alert_state()
+                st = s1.monitoring.alert_state()
                 delivered = any(
                     d.get("url") == hook_url and d.get("status") == 200 for d in st["deliveries"]
                 )
@@ -287,9 +287,9 @@ class PersistenceRestartTest(unittest.TestCase):
 
             _, s1_stats = self._call(p1, "/api/stats")
         finally:
-            api.monitoring.router = orig_router
+            s1.monitoring.router = orig_router
             try:
-                api.monitoring.update_rules(load_rules())
+                s1.monitoring.update_rules(load_rules())
             except Exception:
                 pass
             self._stop(s1, t1)

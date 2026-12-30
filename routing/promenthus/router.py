@@ -4,12 +4,15 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .webhooks import validate_webhook_url
+
 
 @dataclass
 class Receiver:
     name: str
     matchers: dict = field(default_factory=dict)
     webhook: str = ""
+    webhook_secret: str = ""
 
 
 DEFAULT_RECEIVERS = [
@@ -47,7 +50,12 @@ class Router:
             webhook = item.get("webhook", "")
             if not isinstance(webhook, str):
                 raise ValueError(f"receiver '{item['name']}' webhook must be a string")
-            receivers.append(Receiver(item["name"], dict(matchers), webhook))
+            if webhook:
+                validate_webhook_url(webhook, resolve_dns=False)
+            secret = item.get("webhook_secret", "")
+            if not isinstance(secret, str):
+                raise ValueError(f"receiver '{item['name']}' webhook_secret must be a string")
+            receivers.append(Receiver(item["name"], dict(matchers), webhook, secret))
         return cls(receivers)
 
     def route(self, alert):
