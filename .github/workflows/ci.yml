@@ -90,7 +90,7 @@ jobs:
           python3 -m pip install --break-system-packages coverage
       - name: Build C core for tests
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
-      - name: Run Python tests under coverage (gate: 80%)
+      - name: "Run Python tests under coverage (gate: 80%)"
         working-directory: routing
         run: |
           python3 -m coverage run --source=promenthus -m unittest discover -s tests -t .
