@@ -123,23 +123,13 @@ class RuleEngine:
     def __init__(self, rules):
         self.rules = list(rules)
         self._states = {
-            self._key(r): {"state": "ok", "pending_since": None, "since": None, "value": None}
+            r.name: {"state": "ok", "pending_since": None, "since": None, "value": None, "deferred": False}
             for r in self.rules
         }
 
     @staticmethod
-    def _key(rule):
-        return rule.name
-
-    @staticmethod
-    def _same_definition(a, b):
-        return (
-            a.name == b.name
-            and a.series == b.series
-            and a.op == b.op
-            and a.threshold == b.threshold
-            and a.for_seconds == b.for_seconds
-        )
+    def _condition(rule):
+        return [rule.series, rule.op, rule.threshold, rule.for_seconds]
 
     def with_rules(self, new_rules):
         """Build a new engine, carrying over states of rules whose definitions are unchanged."""
@@ -147,12 +137,50 @@ class RuleEngine:
         old_by_name = {r.name: r for r in self.rules}
         for rule in new_rules:
             old = old_by_name.get(rule.name)
-            if old is not None and self._same_definition(old, rule):
+            if old is not None and self._condition(old) == self._condition(rule):
                 engine._states[rule.name] = dict(self._states[rule.name])
         return engine
 
-    def evaluate(self, now, values):
-        """values maps series name -> last value (or None). Returns transition events."""
+    def checkpoint(self):
+        """Persist transitions only. Sample values are already stored separately."""
+        active = {}
+        for rule in self.rules:
+            st = self._states[rule.name]
+            if st["state"] != "ok":
+                active[rule.name] = {
+                    "condition": self._condition(rule),
+                    "pending_since": st["pending_since"],
+                    "since": st["since"],
+                    "deferred": st["deferred"],
+                }
+        return active
+
+    def restore(self, saved, values, now):
+        """Resume unchanged rules only when fresh data still supports the incident."""
+        if not isinstance(saved, dict):
+            return
+        for rule in self.rules:
+            row = saved.get(rule.name)
+            if not isinstance(row, dict) or row.get("condition") != self._condition(rule):
+                continue
+            value = values.get(rule.series)
+            if value is None or not _OPS[rule.op](value, rule.threshold):
+                continue
+            since, pending = row.get("since"), row.get("pending_since")
+            if since is None and pending is None:
+                continue
+            if any(type(t) not in (int, float) or not 0 <= t <= now
+                   for t in (since, pending) if t is not None):
+                continue
+            self._states[rule.name].update(
+                state="pending" if since is None else "firing",
+                value=value, since=since, pending_since=pending,
+                deferred=since is not None and row.get("deferred") is True,
+            )
+
+    def evaluate(self, now, values, silences=None):
+        """Return transitions and any still-active firing deferred by a silence."""
+        silences = silences or {}
         events = []
         for rule in self.rules:
             st = self._states[rule.name]
@@ -160,29 +188,27 @@ class RuleEngine:
             st["value"] = value
             cond = value is not None and _OPS[rule.op](value, rule.threshold)
 
-            if st["state"] == "ok":
-                if cond:
-                    if rule.for_seconds <= 0:
-                        st["state"] = "firing"
-                        st["since"] = now
-                        events.append(self._event("firing", rule, value, now))
-                    else:
-                        st["state"] = "pending"
-                        st["pending_since"] = now
-            elif st["state"] == "pending":
-                if not cond:
-                    st["state"] = "ok"
-                    st["pending_since"] = None
-                elif now - st["pending_since"] >= rule.for_seconds:
-                    st["state"] = "firing"
-                    st["since"] = now
-                    events.append(self._event("firing", rule, value, now))
-            elif st["state"] == "firing":
-                if not cond:
-                    st["state"] = "ok"
-                    st["since"] = None
-                    st["pending_since"] = None
+            if not cond:
+                if st["state"] == "firing":
                     events.append(self._event("resolved", rule, value, now))
+                if st["state"] != "ok":
+                    st.update(state="ok", since=None, pending_since=None, deferred=False)
+                continue
+
+            muted = silences.get(rule.name, 0) > now
+            if st["state"] == "firing":
+                if st["deferred"] and not muted:
+                    st["deferred"] = False
+                    events.append(self._event("firing", rule, value, now))
+                continue
+
+            if rule.for_seconds > 0:
+                if st["state"] == "ok":
+                    st.update(state="pending", pending_since=now)
+                if now - st["pending_since"] < rule.for_seconds:
+                    continue
+            st.update(state="firing", since=now, deferred=muted)
+            events.append(self._event("firing", rule, value, now))
         return events
 
     def _event(self, kind, rule, value, now):

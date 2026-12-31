@@ -87,6 +87,7 @@ class Monitoring:
         self._events = []
         self._deliveries = []
         self.silences = {}
+        self._saved_rules = {}
         if self._store is not None:
             try:
                 self._events = self._store.load_events(MAX_EVENTS)
@@ -99,6 +100,10 @@ class Monitoring:
                         for k, v in saved.items()
                         if isinstance(v, (int, float)) and float(v) > now0
                     }
+                self._saved_rules = self._store.load_meta("active_rules", {})
+                if self._saved_rules:
+                    self.engine.restore(self._saved_rules, self._rule_values(now0), now0)
+                    self._persist_rules()
             except Exception:
                 logger.exception("restoring persisted alert state from SQLite failed")
         self._stop = threading.Event()
@@ -152,6 +157,7 @@ class Monitoring:
             self.silences = {k: v for k, v in self.silences.items() if k in names}
             pruned = len(self.silences) != before
             self.engine = self.engine.with_rules(new_rules)
+            self._persist_rules()
         if pruned:
             self._save_silences()
 
@@ -245,8 +251,7 @@ class Monitoring:
     # ---------- rule evaluation ----------
 
     def _rule_values(self, now):
-        with self._lock:
-            series = {r.series for r in self.engine.rules}
+        series = {r.series for r in self.engine.rules}
         stale_after = max(10.0, self.interval * 5)
         values = {}
         for name in series:
@@ -257,14 +262,26 @@ class Monitoring:
                 values[name] = last["value"]
         return values
 
+    def _persist_rules(self, events=()):
+        """Called under the monitoring lock (or during startup) to preserve transition order."""
+        if self._store is None:
+            return
+        active = self.engine.checkpoint()
+        if not events and active == self._saved_rules:
+            return
+        try:
+            self._store.record_events(events, active_rules=active)
+            self._saved_rules = active
+        except Exception:
+            logger.exception("failed to persist alert state and events")
+
     def evaluate_now(self):
         """Evaluate all rules against current series values; route and record transition events."""
-        now = time.time()
-        values = self._rule_values(now)
         routed = 0
         webhooks = []
         with self._lock:
-            events = self.engine.evaluate(now, values)
+            now = time.time()
+            events = self.engine.evaluate(now, self._rule_values(now), self.silences)
             for ev in events:
                 silenced = self.silences.get(ev["rule"], 0) > now
                 ev["silenced"] = silenced
@@ -289,13 +306,9 @@ class Monitoring:
                     )
                 self._events.insert(0, ev)
             del self._events[MAX_EVENTS:]
+            self._persist_rules(events)
         if routed:
             self._stats_bump("alerts_routed", routed)
-        if events and self._store is not None:
-            try:
-                self._store.record_events(events)
-            except Exception:
-                logger.exception("failed to persist alert events")
         for url, ev, secret in webhooks:
             try:
                 self._webhook_pool.submit(self._deliver_webhook, url, ev, secret)

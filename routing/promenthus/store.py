@@ -211,17 +211,20 @@ class Store:
 
     # ---------- events & deliveries ----------
 
-    def record_events(self, events):
-        if not events or self._closed:
+    def record_events(self, events, *, active_rules=None):
+        """Commit the event log and corresponding rule checkpoint together."""
+        if (not events and active_rules is None) or self._closed:
             return
         rows = [(float(e.get("ts", time.time())), json.dumps(e)) for e in events]
-        with self._lock:
-            self._conn.executemany("INSERT INTO events (ts, payload) VALUES (?, ?)", rows)
-            self._conn.execute(
-                "DELETE FROM events WHERE id NOT IN (SELECT id FROM events ORDER BY id DESC LIMIT ?)",
-                (MAX_STORED_EVENTS,),
-            )
-            self._conn.commit()
+        with self._lock, self._conn:
+            if rows:
+                self._conn.executemany("INSERT INTO events (ts, payload) VALUES (?, ?)", rows)
+                self._conn.execute(
+                    "DELETE FROM events WHERE id NOT IN (SELECT id FROM events ORDER BY id DESC LIMIT ?)",
+                    (MAX_STORED_EVENTS,),
+                )
+            if active_rules is not None:
+                self._write_meta("active_rules", active_rules)
 
     def record_delivery(self, entry):
         if self._closed:
@@ -260,16 +263,18 @@ class Store:
 
     # ---------- meta (silences, counters) ----------
 
+    def _write_meta(self, key, value):
+        self._conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, json.dumps(value)),
+        )
+
     def save_meta(self, key, value):
         with self._lock:
-            if self._closed:
-                return
-            self._conn.execute(
-                "INSERT INTO meta (key, value) VALUES (?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                (key, json.dumps(value)),
-            )
-            self._conn.commit()
+            if not self._closed:
+                with self._conn:
+                    self._write_meta(key, value)
 
     def load_meta(self, key, default=None):
         with self._lock:

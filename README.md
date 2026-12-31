@@ -4,7 +4,7 @@
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 ![Version](https://img.shields.io/badge/version-0.9.0-blue)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Ubuntu%2024.04-lightgrey)
-![Tests](https://img.shields.io/badge/tests-113%20Python%20%2B%2018%20UI%20%2B%20ASan%2FTSan-brightgreen)
+![Tests](https://img.shields.io/badge/tests-120%20Python%20%2B%2018%20UI%20%2B%20ASan%2FTSan-brightgreen)
 
 **A real-time host monitoring platform in three layers** — a native C metrics engine,
 a Python routing/alerting layer (stdlib only), and a TypeScript dashboard (tsc only).
@@ -97,7 +97,9 @@ See the [alert-flow diagram](docs/diagrams/alert-flow.svg).
 - **Forecasting** — least-squares trend fit gives an `eta_seconds` to each threshold (rising and
   falling trends); Forecast banners appear when breach is under 1 hour away.
 - **Anomaly detection** — series deviating ≥ 3σ from their recent mean are flagged.
-- **Silences** — mute a rule for N minutes; state keeps tracking, nothing routes/toasts.
+- **Silences** — mute a rule for N minutes while evaluation continues. If an alert first fires
+  while muted and is still active when the silence expires or is cleared, the next evaluation routes
+  it once using the latest value. Muting an already routed alert does not resend it.
 - **Webhooks** — firing alerts POST a JSON payload to receiver webhook URLs (3 s timeout, delivery log),
   hardened against SSRF (http/https only, link-local/metadata block, no redirects, optional `webhook_secret` HMAC).
 - **Rules CRUD & hot reload** — add / edit / delete rules via the Alerts UI or API; persisted to
@@ -222,11 +224,16 @@ WAL mode, zero new dependencies):
 | Raw samples | `samples` table (written synchronously on ingest + tick) | **24 hours** |
 | 1-minute rollups (avg / min / max) | `rollups` table (merged in the same transaction) | **30 days** |
 | In-memory hot ring (C core) | re-populated from SQLite on startup | **4,096 points** (~2.3 h at 2 s) |
+| Pending and firing rules, including deferred notifications | `meta` table | resume on restart if the condition is unchanged and fresh data still meets it |
 | Silences | `meta` table | until they expire |
 | Alert events | `events` table | last **500** stored (**50** loaded into memory) |
 | Webhook deliveries | `deliveries` table | last **200** stored (**20** loaded) |
 | Cumulative counters (`samples_ingested`, `alerts_routed`) | `meta` table | saved every 60 s and on shutdown |
 
+- **Restart behavior** — a sample is fresh for the longer of 10 seconds or five collection intervals.
+  A stale or recovered series starts a new incident on its next breach. The first startup with an
+  older database starts with no saved rule state. Webhook delivery is asynchronous, so a crash
+  between recording an event and sending its webhook can still lose the notification.
 - **Answering "what happened an hour ago?"** — `GET /api/query?name=...&hours=1` reads persisted
   data straight from SQLite (24 h raw, longer windows use 1-minute rollups), with `max_points`
   decimation for charts. It works immediately after a restart, even for samples from an hour ago.
@@ -305,7 +312,7 @@ curl -X POST http://127.0.0.1:8300/api/simulate -H "Content-Type: application/js
 
 ## Testing & CI
 
-- **113 Python unittests** covering storage, API endpoints, security hardening (incl. desync, CSRF, Origin
+- **120 Python unittests** covering storage, API endpoints, security hardening (incl. desync, CSRF, Origin
   and webhook SSRF), rules CRUD and state machine, silences, webhooks (HMAC/retries/DLQ), forecasting/anomalies,
   multi-instance `AppState` + `IsolatedCore` isolation, network/mount telemetry, and **SQLite persistence**.
 - **18 Node UI tests** (`node --test ui/tests`, zero npm test dependencies) covering `format.ts` formatting
@@ -368,12 +375,12 @@ promenthus/
 
 | Metric | Value |
 | --- | --- |
-| Core source + test lines (C + Python + UI) | **10,156 lines** |
+| Core source + test lines (C + Python + UI) | **10,333 lines** |
 | — C core + headers + C tests (6 files) | 1,691 lines |
-| — Python routing (excl. tests) | 2,591 lines |
-| — Python tests | 2,156 lines (113 tests) |
+| — Python routing (excl. tests) | 2,635 lines |
+| — Python tests | 2,289 lines (120 tests) |
 | — TypeScript + CSS + HTML (14 files) | 3,718 lines |
-| Automated tests | **113 Python tests + 18 UI tests + C harness (ctest) + ctx isolation tests** |
+| Automated tests | **120 Python tests + 18 UI tests + C harness (ctest) + ctx isolation tests** |
 | Platforms | **Windows (10/11, Server 2019+)** and **Ubuntu 24.04 LTS** |
 | HTTP routes | 16 `/api` paths (incl. CRUD subpaths) + `/healthz` + Prometheus `/metrics` |
 | UI views | 4 (Host, Overview, Metrics, Alerts) + chart explorer modal |
