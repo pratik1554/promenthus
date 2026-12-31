@@ -51,8 +51,9 @@ alerts that route to receivers and webhooks.
 - **`routing/`** — Python stdlib-only package: ctypes binding, label-matcher alert routing,
   threshold rule engine with forecasting and anomalies, background collector, and a hardened
   threaded HTTP/1.1 JSON API that also serves the UI.
-- **`ui/`** — TypeScript dashboard compiled with `tsc` (no framework, no bundler): dark
-  enterprise theme with Host, Overview, Metrics, and Alerts views plus a chart explorer modal.
+- **`ui/`** — TypeScript dashboard compiled with `tsc` (no framework, no bundler): redesigned
+  top-masthead layout with dark/light themes; Host (gauge cards, Resource history chart, top
+  processes), Overview, Metrics, and Alerts views, plus a chart explorer modal.
 
 Design principles: **zero runtime dependencies** beyond the OS, Python stdlib, and the C
 runtime; hot-path storage and sampling in C; one FFI call per HTTP request or collector tick
@@ -375,11 +376,11 @@ promenthus/
 
 | Metric | Value |
 | --- | --- |
-| Core source + test lines (C + Python + UI) | **10,333 lines** |
+| Core source + test lines (C + Python + UI) | **10,395 lines** |
 | — C core + headers + C tests (6 files) | 1,691 lines |
 | — Python routing (excl. tests) | 2,635 lines |
 | — Python tests | 2,289 lines (120 tests) |
-| — TypeScript + CSS + HTML (14 files) | 3,718 lines |
+| — TypeScript + CSS + HTML (15 files) | 3,697 lines |
 | Automated tests | **120 Python tests + 18 UI tests + C harness (ctest) + ctx isolation tests** |
 | Platforms | **Windows (10/11, Server 2019+)** and **Ubuntu 24.04 LTS** |
 | HTTP routes | 16 `/api` paths (incl. CRUD subpaths) + `/healthz` + Prometheus `/metrics` |

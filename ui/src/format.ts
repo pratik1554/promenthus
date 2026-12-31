@@ -34,6 +34,14 @@ export function formatBps(n: number): string {
   return `${formatBytes(n)}/s`;
 }
 
+export function formatSeries(name: string, value?: number): string {
+  if (value === undefined) return "—";
+  if (/^host\.(cpu|mem|disk)\.usage$/.test(name)) return value.toFixed(1) + "%";
+  if (/^host\.(disk\.(read|write)|net\.(rx|tx))\.bps$/.test(name)) return formatBps(value);
+  if (/^host\.disk\.(read|write)\.iops$/.test(name)) return formatValue(value) + " IOPS";
+  return formatValue(value);
+}
+
 export function formatEta(seconds: number): string {
   const s = Math.max(1, Math.round(seconds));
   if (s < 90) return `${s}s`;

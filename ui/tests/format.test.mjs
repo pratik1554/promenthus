@@ -18,6 +18,11 @@ test("formatBytes formats units and handles small/zero/negative inputs", () => {
 
 test("formatBps appends /s", () => {
   assert.equal(fmt.formatBps(2048), "2.0 KB/s");
+  assert.equal(fmt.formatSeries("host.net.tx.bps", 2048), "2.0 KB/s");
+  assert.equal(fmt.formatSeries("host.disk.read.iops", 45), "45 IOPS");
+  assert.equal(fmt.formatSeries("host.cpu.usage", 42.347), "42.3%");
+  assert.equal(fmt.formatSeries("custom.usage", 42.347), "42.347");
+  assert.equal(fmt.formatSeries("host.mem.usage"), "—");
 });
 
 test("formatEta picks sensible units", () => {

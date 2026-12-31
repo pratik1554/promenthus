@@ -1,5 +1,5 @@
 import { api, type Point, type RuleState } from "../api.js";
-import { h, clear } from "../dom.js";
+import { createOverlay, h, clear } from "../dom.js";
 import { formatValue } from "../format.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -18,7 +18,7 @@ function buildSvg(
   height = 280,
 ): SVGSVGElement {
   const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}`, class: "chart-svg", role: "img" });
-  const pad = { l: 50, r: 14, t: 16, b: 26 };
+  const pad = { l: 66, r: 14, t: 16, b: 26 };
   const plotW = width - pad.l - pad.r;
   const plotH = height - pad.t - pad.b;
   const times = primary.concat(compare ?? []).map((p) => p.ts);
@@ -53,12 +53,13 @@ function buildSvg(
   }
   const ys = (v: number) => pad.t + plotH - ((v - lo) / (hi - lo)) * plotH;
 
+  const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 });
   for (let i = 0; i <= 4; i++) {
     const v = lo + ((hi - lo) * i) / 4;
     const y = ys(v);
     svg.append(svgEl("line", { x1: pad.l, x2: width - pad.r, y1: y, y2: y, class: "chart-grid" }));
     const label = svgEl("text", { x: pad.l - 6, y: y + 3.5, class: "chart-axis", "text-anchor": "end" });
-    label.textContent = compare ? `${Math.round(v * 100)}%` : formatValue(v);
+    label.textContent = compare ? `${Math.round(v * 100)}%` : compact.format(v);
     svg.append(label);
   }
 
@@ -126,23 +127,7 @@ function legendItem(swatch: string, text: string): HTMLElement {
 }
 
 export function openChart(series: string): void {
-  const overlay = h("div", {
-    class: "modal-overlay",
-    role: "dialog",
-    "aria-modal": "true",
-    "aria-label": `Chart for ${series}`,
-  });
-  const close = () => {
-    window.removeEventListener("keydown", onKey);
-    overlay.remove();
-  };
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape") close();
-  };
-  overlay.addEventListener("click", (e) => {
-    if (e.target === overlay) close();
-  });
-  window.addEventListener("keydown", onKey);
+  const { overlay, close } = createOverlay(`Chart for ${series}`);
 
   const chartArea = h("div", { class: "chart-area" }, h("div", { class: "empty" }, "Loading chart…"));
   const legendEl = h("div", { class: "chart-legend" });
@@ -182,6 +167,7 @@ export function openChart(series: string): void {
   );
   overlay.append(modal);
   document.body.append(overlay);
+  rangeSel.focus();
 
   let primary: Point[] = [];
   let compare: Point[] | null = null;

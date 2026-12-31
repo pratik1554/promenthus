@@ -1,6 +1,10 @@
 export interface Health {
   status: string;
   time: number;
+  collector_running?: boolean;
+  collector_enabled?: boolean;
+  persistence_failed?: boolean;
+  last_tick_age_seconds?: number | null;
 }
 
 export interface VersionInfo {

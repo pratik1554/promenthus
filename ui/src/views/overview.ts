@@ -1,6 +1,6 @@
 import { api, type SeriesInfo } from "../api.js";
 import { clear, h } from "../dom.js";
-import { formatAge, formatCount, formatUptime, formatValue } from "../format.js";
+import { formatAge, formatCount, formatSeries, formatUptime, formatValue } from "../format.js";
 import { icon } from "../icons.js";
 import type { View } from "./view.js";
 
@@ -20,6 +20,7 @@ function kpiCard(iconName: string, accent: string, label: string, sub: string) {
 const hostNames = new Set([
   "host.cpu.usage", "host.mem.usage", "host.disk.usage", "host.disk.read.bps",
   "host.disk.write.bps", "host.disk.read.iops", "host.disk.write.iops",
+  "host.net.rx.bps", "host.net.tx.bps",
 ]);
 
 export function trackHostReadings() {
@@ -48,6 +49,9 @@ export function createOverviewView(): View {
   let samplesVal!: HTMLDivElement;
   let samplesCaption!: HTMLElement;
   const observedVal = h("span", {}, "—");
+  const collector = h("span", {}, "—");
+  const storage = h("span", {}, "—");
+  const tickAge = h("span", {}, "—");
   const observe = trackHostReadings();
   let alertsVal!: HTMLDivElement;
   let uptimeVal!: HTMLDivElement;
@@ -84,6 +88,9 @@ export function createOverviewView(): View {
           "dl",
           { class: "status-list" },
           h("div", { class: "status-row" }, h("dt", {}, "API health"), h("dd", {}, healthBadge)),
+          h("div", { class: "status-row" }, h("dt", {}, "Host collector"), h("dd", {}, collector)),
+          h("div", { class: "status-row" }, h("dt", {}, "Last collection"), h("dd", {}, tickAge)),
+          h("div", { class: "status-row" }, h("dt", {}, "Sample storage"), h("dd", {}, storage)),
           h("div", { class: "status-row", title: "New host readings seen since opening Overview. Refreshes may skip samples." },
             h("dt", {}, "Host readings seen on this page"), h("dd", {}, observedVal)),
           h("div", { class: "status-row" }, h("dt", {}, "Core version"), h("dd", {}, coreEl)),
@@ -100,7 +107,7 @@ export function createOverviewView(): View {
       );
       const recentCard = h(
         "section",
-        { class: "card" },
+        { class: "card recent" },
         h(
           "div",
           { class: "card-head" },
@@ -130,7 +137,7 @@ export function createOverviewView(): View {
       );
     },
 
-    async refresh() {
+    async refresh(_active, health) {
       if (!recentBody) return;
       try {
         const [stats, page] = await Promise.all([api.stats(), api.series(0, 8)]);
@@ -146,8 +153,11 @@ export function createOverviewView(): View {
         uptimeVal.textContent = formatUptime(stats.uptime_seconds);
         coreEl.textContent = stats.core_version;
         apiEl.textContent = `promenthus ${stats.api_version}`;
-        healthBadge.className = "badge badge-ok";
-        healthBadge.textContent = "operational";
+        healthBadge.className = health?.status === "ok" ? "badge badge-ok" : "badge badge-warn";
+        healthBadge.textContent = health?.status === "ok" ? "Operational" : "Degraded";
+        collector.textContent = health?.collector_running ? "Running" : health?.collector_enabled ? "Stopped" : "Disabled";
+        storage.textContent = health?.persistence_failed ? "Write failed" : "No errors reported";
+        tickAge.textContent = health?.last_tick_age_seconds == null ? "—" : formatAge(Date.now() / 1000 - health.last_tick_age_seconds);
         clear(recentBody);
         recentEmpty.hidden = page.series.length > 0;
         for (const s of page.series) {
@@ -156,7 +166,7 @@ export function createOverviewView(): View {
               "tr",
               {},
               h("td", {}, h("span", { class: "series-name" }, s.name)),
-              h("td", { class: "num" }, s.value === undefined ? "—" : formatValue(s.value)),
+              h("td", { class: "num" }, formatSeries(s.name, s.value)),
               h("td", { class: "num muted" }, s.ts === undefined ? "—" : formatAge(s.ts)),
             ),
           );

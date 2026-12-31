@@ -9,7 +9,7 @@ import {
   type RuleInput,
   type RuleState,
 } from "../api.js";
-import { clear, h, toast } from "../dom.js";
+import { createOverlay, clear, h, toast } from "../dom.js";
 import { formatAge, formatValue } from "../format.js";
 import { icon } from "../icons.js";
 import type { View } from "./view.js";
@@ -77,18 +77,7 @@ export function createAlertsView(): View {
   // ---------- rules modal ----------
 
   function openRuleModal(existing?: RuleState): void {
-    const overlay = h("div", { class: "modal-overlay", role: "dialog", "aria-modal": "true", "aria-label": existing ? `Edit ${existing.name}` : "Add rule" });
-    const close = () => {
-      window.removeEventListener("keydown", onKey);
-      overlay.remove();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
-    window.addEventListener("keydown", onKey);
-    overlay.addEventListener("click", (e) => {
-      if (e.target === overlay) close();
-    });
+    const { overlay, close } = createOverlay(existing ? `Edit ${existing.name}` : "Add rule");
 
     const nameIn = h("input", { type: "text", placeholder: "HostCpuHigh", spellcheck: "false" });
     if (existing) {
@@ -236,6 +225,7 @@ export function createAlertsView(): View {
   }
 
   function onDelete(rule: RuleState): void {
+    if (!window.confirm("Delete the alert rule " + rule.name + "?")) return;
     void api.deleteRule(rule.name).then(() => {
       toast(`Deleted ${rule.name}`, "success");
       void refresh();
@@ -244,12 +234,15 @@ export function createAlertsView(): View {
 
   function renderLimits(rules: RuleState[]): void {
     lastRules = rules;
+    const focused = limitsBody.contains(document.activeElement)
+      ? document.activeElement?.getAttribute("aria-label") : null;
     clear(limitsBody);
     for (const rule of rules) {
       const name = rule.name;
       const editBtn = h("button", { class: "icon-btn", type: "button", title: "Edit rule", "aria-label": `Edit ${name}` }, icon("metrics", 13));
       editBtn.addEventListener("click", () => openRuleModal(rule));
-      const muteBtn = h("button", { class: "btn btn-ghost btn-sm", type: "button" }, rule.silenced ? "Unmute" : "Mute");
+      const muteBtn = h("button", { class: "btn btn-ghost btn-sm", type: "button",
+        "aria-label": (rule.silenced ? "Unmute " : "Mute ") + name }, rule.silenced ? "Unmute" : "Mute 15m");
       muteBtn.addEventListener("click", () => onMute(rule));
       const delBtn = h("button", { class: "icon-btn", type: "button", title: "Delete rule", "aria-label": `Delete ${name}` }, icon("x", 13));
       delBtn.addEventListener("click", () => onDelete(rule));
@@ -261,11 +254,12 @@ export function createAlertsView(): View {
           h("td", {}, h("strong", {}, name), rule.runbook ? h("div", { class: "muted runbook-hint" }, rule.runbook.slice(0, 70) + (rule.runbook.length > 70 ? "…" : "")) : null),
           h("td", {}, h("span", { class: "chip" }, h("span", { class: "chip-key" }, rule.series), ` ${rule.op} ${rule.threshold}`)),
           h("td", { class: "num" }, metricValue(rule.series, rule.value)),
-          h("td", {}, h("span", { class: `badge ${rule.severity === "critical" ? "badge-off" : "badge-warn"}` }, rule.severity)),
+          h("td", {}, h("span", { class: `badge ${rule.severity === "critical" ? "badge-off" : rule.severity === "info" ? "badge-info" : "badge-warn"}` }, rule.severity)),
           h("td", {}, stateBadge(rule.state), rule.silenced ? h("span", { class: "badge badge-neutral silenced-badge" }, "muted") : null),
           h("td", {}, h("div", { class: "row-actions" }, muteBtn, editBtn, delBtn)),
         ),
       );
+      if (focused) [muteBtn, editBtn, delBtn].find(b => b.getAttribute("aria-label") === focused)?.focus({ preventScroll: true });
     }
   }
 
@@ -458,8 +452,8 @@ export function createAlertsView(): View {
 
       const limitsCard = h(
         "section",
-        { class: "card" },
-        h("div", { class: "card-head" }, h("h2", {}, "Resource limits"), h("div", { class: "row-actions" }, h("span", { class: "muted" }, "evaluated every tick"), addRuleBtn)),
+        { class: "card limits" },
+        h("div", { class: "card-head" }, h("h2", {}, "Alert rules"), addRuleBtn),
         h(
           "div",
           { class: "table-wrap" },
@@ -493,18 +487,17 @@ export function createAlertsView(): View {
       const historyCard = h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", {}, "Routing history")), historyEl);
 
       container.append(
+        limitsCard,
+        h("div", { class: "grid-2" }, eventsCard, deliveriesCard),
         h(
           "div",
           { class: "grid-2" },
           h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", {}, "Receivers"), receiversCount), receiversList),
           h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", {}, "Compose test alert")), form),
         ),
-        limitsCard,
-        h("div", { class: "grid-2" }, eventsCard, historyCard),
-        deliveriesCard,
+        historyCard,
       );
       renderHistory();
-      void refresh();
     },
 
     refresh,

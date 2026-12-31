@@ -1,6 +1,6 @@
 import { api, type SeriesInfo } from "../api.js";
 import { clear, h, toast } from "../dom.js";
-import { formatAge, formatCount, formatValue } from "../format.js";
+import { formatAge, formatCount, formatSeries, formatValue } from "../format.js";
 import { icon } from "../icons.js";
 import { sparkline } from "../sparkline.js";
 import { openChart } from "./chart.js";
@@ -83,26 +83,29 @@ export function createMetricsView(): View {
     for (const hd of sortHeaders) {
       hd.arrow.textContent = hd.key === sortKey ? (sortDir === 1 ? "▲" : "▼") : "";
     }
+    const focused = document.activeElement instanceof HTMLButtonElement && tbody.contains(document.activeElement)
+      ? document.activeElement.dataset.name : undefined;
     clear(tbody);
     emptyEl.hidden = sorted.length > 0;
     for (const s of sorted) {
-      const sparkCell = h("td", { class: "clickable", title: "Click to open chart" });
-      sparkCell.addEventListener("click", () => openChart(s.name));
       const placeholder = h("span", { class: "muted" }, "·");
-      sparkCell.append(placeholder);
+      const trend = h("button", { class: "trend", type: "button", "data-name": s.name,
+        "aria-label": "Explore " + s.name, title: "Explore " + s.name, onclick: () => openChart(s.name) }, placeholder);
+      const sparkCell = h("td", {}, trend);
       tbody.append(
         h(
           "tr",
           {},
           h("td", {}, h("span", { class: "series-name" }, s.name)),
           sparkCell,
-          h("td", { class: "num" }, s.value === undefined ? "—" : formatValue(s.value)),
+          h("td", { class: "num", title: String(s.value ?? "") }, formatSeries(s.name, s.value)),
           h("td", { class: "num muted" }, s.ts === undefined ? "—" : formatAge(s.ts)),
         ),
       );
+      if (focused === s.name) trend.focus({ preventScroll: true });
       void loadSparkline(s.name, sparkCell, placeholder);
     }
-    countEl.textContent = `${formatCount(total)} ${total === 1 ? "series" : "series"}`;
+    countEl.textContent = formatCount(total) + " series";
     const from = total === 0 ? 0 : offset + 1;
     const to = Math.min(offset + PAGE_SIZE, total);
     infoEl.textContent = `Showing ${from}–${to} of ${formatCount(total)}`;
@@ -195,10 +198,9 @@ export function createMetricsView(): View {
       pageEl = h("span", { class: "pagination-info" }, "");
 
       container.append(
-        h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", {}, "Ingest sample")), ingestForm),
         h(
           "section",
-          { class: "card" },
+          { class: "card metrics-list" },
           h("div", { class: "toolbar" }, searchBox, countEl),
           h(
             "div",
@@ -224,6 +226,7 @@ export function createMetricsView(): View {
           emptyEl,
           h("div", { class: "pagination" }, infoEl, h("div", { class: "pager" }, prevBtn, pageEl, nextBtn)),
         ),
+        h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", {}, "Ingest sample")), ingestForm),
       );
     },
 

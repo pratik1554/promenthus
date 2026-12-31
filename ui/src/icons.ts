@@ -1,6 +1,15 @@
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 const ICONS: Record<string, string> = {
+  monitor: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4M8 21h8"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
+  moon: '<path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/>',
+  check: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+  bolt: '<path d="M14 2 4 14h7l-1 8 10-12h-7l1-8Z"/>',
+  network: '<path d="M4 17V7m-3 3 3-3 3 3m10 4 3 3 3-3m-3 3V7M10 12h4"/>',
+  terminal: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/>',
+  down: '<path d="M12 3v17m-7-7 7 7 7-7"/>',
+  up: '<path d="M12 21V4m-7 7 7-7 7 7"/>',
   overview:
     '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
   metrics: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',

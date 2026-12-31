@@ -47,3 +47,30 @@ export function toast(message: string, kind: "success" | "error" | "info" = "inf
     window.setTimeout(() => el.remove(), 250);
   }, 3200);
 }
+
+/** Keep keyboard navigation inside the active dialog and return focus on dismissal. */
+export function createOverlay(label: string) {
+  const previous = document.activeElement;
+  const overlay = h("div", { class: "modal-overlay", role: "dialog", "aria-modal": "true", "aria-label": label });
+  const app = document.querySelector<HTMLElement>(".app")!;
+  const close = () => {
+    window.removeEventListener("hashchange", close);
+    overlay.remove();
+    app.inert = false;
+    if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+  };
+  overlay.onclick = e => { if (e.target === overlay) close(); };
+  overlay.onkeydown = e => {
+    if (e.key === "Escape") close();
+    if (e.key !== "Tab") return;
+    const controls = overlay.querySelectorAll<HTMLElement>("button:enabled, input:enabled, select:enabled, textarea:enabled");
+    const first = controls[0], last = controls[controls.length - 1];
+    if (e.target === (e.shiftKey ? first : last)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    }
+  };
+  window.addEventListener("hashchange", close);
+  app.inert = true;
+  return { overlay, close };
+}
