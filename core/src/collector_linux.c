@@ -184,6 +184,50 @@ static void sample_disk_rates(double* read_bps, double* write_bps, double* read_
 
 /* ---------- Host stats ---------- */
 
+static int g_net_initialized = 0;
+static struct timespec g_prev_net_ts;
+static unsigned long long g_prev_net_rx = 0, g_prev_net_tx = 0;
+
+static void sample_net_rates(double* rx_bps, double* tx_bps) {
+    *rx_bps = 0.0;
+    *tx_bps = 0.0;
+    unsigned long long rx_total = 0, tx_total = 0;
+    FILE* f = fopen("/proc/net/dev", "r");
+    if (f) {
+        char line[512];
+        while (fgets(line, sizeof(line), f)) {
+            char* colon = strchr(line, ':');
+            if (!colon) continue;
+            *colon = '\0';
+            const char* ifname = line;
+            while (*ifname == ' ') ifname++;
+            if (strcmp(ifname, "lo") == 0) continue;
+            unsigned long long rx = 0, tx = 0;
+            if (sscanf(colon + 1, "%llu %*llu %*llu %*llu %*llu %*llu %*llu %*llu %llu", &rx, &tx) == 2) {
+                rx_total += rx;
+                tx_total += tx;
+            }
+        }
+        fclose(f);
+    }
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (g_net_initialized) {
+        double dt = (double)(now.tv_sec - g_prev_net_ts.tv_sec) +
+                    (double)(now.tv_nsec - g_prev_net_ts.tv_nsec) / 1e9;
+        if (dt > 0.01) {
+            unsigned long long drx = rx_total >= g_prev_net_rx ? rx_total - g_prev_net_rx : 0;
+            unsigned long long dtx = tx_total >= g_prev_net_tx ? tx_total - g_prev_net_tx : 0;
+            *rx_bps = (double)drx / dt;
+            *tx_bps = (double)dtx / dt;
+        }
+    }
+    g_prev_net_ts = now;
+    g_prev_net_rx = rx_total;
+    g_prev_net_tx = tx_total;
+    g_net_initialized = 1;
+}
+
 int promenthus_host_stats(promenthus_host_stats_t* out) {
     if (!out) return -1;
     pthread_mutex_lock(&g_host_lock);
@@ -199,8 +243,10 @@ int promenthus_host_stats(promenthus_host_stats_t* out) {
         out->mem_percent = (double)used_kb / (double)total_kb * 100.0;
     }
 
+    const char* disk_path = getenv("PROMENTHUS_DISK_PATH");
+    if (!disk_path || !disk_path[0]) disk_path = "/";
     struct statvfs vfs;
-    if (statvfs("/", &vfs) == 0) {
+    if (statvfs(disk_path, &vfs) == 0) {
         unsigned long long total = (unsigned long long)vfs.f_blocks * (unsigned long long)vfs.f_frsize;
         unsigned long long freeb = (unsigned long long)vfs.f_bfree * (unsigned long long)vfs.f_frsize;
         out->disk_total_bytes = total;
@@ -211,6 +257,7 @@ int promenthus_host_stats(promenthus_host_stats_t* out) {
     }
 
     sample_disk_rates(&out->disk_read_bps, &out->disk_write_bps, &out->disk_read_iops, &out->disk_write_iops);
+    sample_net_rates(&out->net_rx_bps, &out->net_tx_bps);
 
     out->sampled_at = (long long)time(NULL);
     pthread_mutex_unlock(&g_host_lock);

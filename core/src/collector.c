@@ -4,7 +4,14 @@
 
 #ifdef _WIN32
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
 #include <psapi.h>
 #include <pdh.h>
 #include <pdhmsg.h>
@@ -82,6 +89,53 @@ static double sample_cpu(void) {
     return pct;
 }
 
+static int g_net_initialized = 0;
+static ULONGLONG g_prev_net_ms = 0;
+static unsigned long long g_prev_net_rx = 0, g_prev_net_tx = 0;
+
+static void sample_net_rates(double* rx_bps, double* tx_bps) {
+    *rx_bps = 0.0;
+    *tx_bps = 0.0;
+    MIB_IF_TABLE2* table = NULL;
+    unsigned long long rx = 0, tx = 0;
+    if (GetIfTable2(&table) == NO_ERROR && table) {
+        for (ULONG i = 0; i < table->NumEntries; i++) {
+            const MIB_IF_ROW2* row = &table->Table[i];
+            if (row->Type == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+            rx += row->InOctets;
+            tx += row->OutOctets;
+        }
+        FreeMibTable(table);
+    }
+    ULONGLONG now_ms = GetTickCount64();
+    if (g_net_initialized && now_ms > g_prev_net_ms) {
+        double dt = (double)(now_ms - g_prev_net_ms) / 1000.0;
+        unsigned long long drx = rx >= g_prev_net_rx ? rx - g_prev_net_rx : 0;
+        unsigned long long dtx = tx >= g_prev_net_tx ? tx - g_prev_net_tx : 0;
+        *rx_bps = (double)drx / dt;
+        *tx_bps = (double)dtx / dt;
+    }
+    g_prev_net_ms = now_ms;
+    g_prev_net_rx = rx;
+    g_prev_net_tx = tx;
+    g_net_initialized = 1;
+}
+
+static const wchar_t* disk_root_w(void) {
+    static wchar_t wpath[MAX_PATH] = L"C:\\";
+    static int init = 0;
+    if (!init) {
+        char envbuf[MAX_PATH];
+        DWORD n = GetEnvironmentVariableA("PROMENTHUS_DISK_PATH", envbuf, sizeof(envbuf));
+        if (n > 0 && n < sizeof(envbuf)) {
+            MultiByteToWideChar(CP_UTF8, 0, envbuf, -1, wpath, MAX_PATH);
+            wpath[MAX_PATH - 1] = L'\0';
+        }
+        init = 1;
+    }
+    return wpath;
+}
+
 int promenthus_host_stats(promenthus_host_stats_t* out) {
     if (!out) return -1;
 
@@ -101,7 +155,7 @@ int promenthus_host_stats(promenthus_host_stats_t* out) {
     }
 
     ULARGE_INTEGER free_avail, total, free_total;
-    if (GetDiskFreeSpaceExW(L"C:\\", &free_avail, &total, &free_total)) {
+    if (GetDiskFreeSpaceExW(disk_root_w(), &free_avail, &total, &free_total)) {
         out->disk_total_bytes = total.QuadPart;
         out->disk_used_bytes = total.QuadPart - free_total.QuadPart;
         if (total.QuadPart) {
@@ -120,6 +174,7 @@ int promenthus_host_stats(promenthus_host_stats_t* out) {
             out->disk_write_iops = read_counter(g_c_write_iops);
         }
     }
+    sample_net_rates(&out->net_rx_bps, &out->net_tx_bps);
 
     out->sampled_at = (long long)time(NULL);
     ReleaseSRWLockExclusive(&g_host_lock);

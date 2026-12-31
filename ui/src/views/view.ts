@@ -1,6 +1,8 @@
+import type { ActiveAlerts } from "../api.js";
+
 export interface View {
   title: string;
   subtitle: string;
   mount(container: HTMLElement): void;
-  refresh(): Promise<void>;
+  refresh(preloadedAlerts?: ActiveAlerts): Promise<void>;
 }

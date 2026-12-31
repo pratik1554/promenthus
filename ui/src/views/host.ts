@@ -1,4 +1,4 @@
-import { api, type HostStats, type ProcessInfo, type RuleState } from "../api.js";
+import { api, type ActiveAlerts, type HostStats, type ProcessInfo, type RuleState } from "../api.js";
 import { clear, h, toast } from "../dom.js";
 import { formatAge, formatBps, formatBytes, formatCount, formatEta, formatValue } from "../format.js";
 import { icon } from "../icons.js";
@@ -10,6 +10,7 @@ const FORECAST_BANNER_SECONDS = 3600;
 
 interface GaugeRefs {
   card: HTMLElement;
+  titleTextEl: HTMLElement;
   valueEl: HTMLElement;
   subEl: HTMLElement;
   fillEl: HTMLElement;
@@ -27,6 +28,7 @@ interface IoTileRefs {
 }
 
 function buildGauge(title: string, iconName: string, accent: string, series: string): GaugeRefs {
+  const titleTextEl = h("span", {}, title);
   const valueEl = h("div", { class: "gauge-value" }, "—");
   const subEl = h("div", { class: "gauge-sub muted" }, "waiting for first sample");
   const fillEl = h("div", { class: "gauge-fill" });
@@ -38,7 +40,7 @@ function buildGauge(title: string, iconName: string, accent: string, series: str
     h(
       "div",
       { class: "card-head" },
-      h("h2", {}, h("span", { class: `gauge-icon ${accent}` }, icon(iconName, 14)), title),
+      h("h2", {}, h("span", { class: `gauge-icon ${accent}` }, icon(iconName, 14)), titleTextEl),
       badgeEl,
     ),
     valueEl,
@@ -46,7 +48,7 @@ function buildGauge(title: string, iconName: string, accent: string, series: str
     subEl,
   );
   card.addEventListener("click", () => openChart(series));
-  return { card, valueEl, subEl, fillEl, badgeEl, trackEl, series, markersAdded: false };
+  return { card, titleTextEl, valueEl, subEl, fillEl, badgeEl, trackEl, series, markersAdded: false };
 }
 
 function applyGauge(gauge: GaugeRefs, percent: number, rules: RuleState[]): void {
@@ -239,6 +241,8 @@ export function createHostView(): View {
         buildIoTile("Write throughput", "host.disk.write.bps", formatBps),
         buildIoTile("Read IOPS", "host.disk.read.iops", (v) => formatCount(Math.round(v))),
         buildIoTile("Write IOPS", "host.disk.write.iops", (v) => formatCount(Math.round(v))),
+        buildIoTile("Network RX", "host.net.rx.bps", formatBps),
+        buildIoTile("Network TX", "host.net.tx.bps", formatBps),
       ];
 
       alertStrip = h("div", { class: "alert-strip", "aria-live": "polite" });
@@ -275,7 +279,7 @@ export function createHostView(): View {
         h(
           "section",
           { class: "card" },
-          h("div", { class: "card-head" }, h("h2", {}, "Disk I/O"), intervalNote),
+          h("div", { class: "card-head" }, h("h2", {}, "Disk I/O & Network"), intervalNote),
           h("div", { class: "io-grid" }, ioRefs.map((r) => r.sparkEl.parentElement as HTMLElement)),
         ),
         h(
@@ -316,15 +320,21 @@ export function createHostView(): View {
       );
     },
 
-    async refresh() {
+    async refresh(preloadedAlerts?: ActiveAlerts) {
       if (gauges.length === 0) return;
       try {
-        const [snap, alerts] = await Promise.all([api.host(), api.activeAlerts()]);
+        const [snap, alerts] = await Promise.all([
+          api.host(),
+          preloadedAlerts ? Promise.resolve(preloadedAlerts) : api.activeAlerts(),
+        ]);
         const stats: HostStats | null = snap.stats;
         const rules = alerts.rules;
 
+        const mountLabel = snap.disk_path || "C:";
+        gauges[2].titleTextEl.textContent = `Disk Space (${mountLabel})`;
+
         if (snap.interval_seconds !== null) {
-          intervalNote.textContent = `PhysicalDisk (_Total) · sampled every ${snap.interval_seconds}s`;
+          intervalNote.textContent = `Disk (all physical) + non-loopback NICs · mount ${mountLabel} · every ${snap.interval_seconds}s`;
         }
         renderAlertStrip(rules);
         void loadProcesses();
@@ -367,6 +377,8 @@ export function createHostView(): View {
           "host.disk.write.bps": stats.disk_write_bps,
           "host.disk.read.iops": stats.disk_read_iops,
           "host.disk.write.iops": stats.disk_write_iops,
+          "host.net.rx.bps": stats.net_rx_bps ?? 0,
+          "host.net.tx.bps": stats.net_tx_bps ?? 0,
         };
         for (const ref of ioRefs) {
           ref.valueEl.textContent = ref.format(ioValues[ref.series] ?? 0);

@@ -176,28 +176,29 @@ class PersistenceRestartTest(unittest.TestCase):
             monitor = server.monitoring
             stats = dict.fromkeys(("cpu_percent", "mem_percent", "disk_percent",
                                    "disk_read_bps", "disk_write_bps",
-                                   "disk_read_iops", "disk_write_iops"), 1.0)
+                                   "disk_read_iops", "disk_write_iops",
+                                   "net_rx_bps", "net_tx_bps"), 1.0)
             with patch.object(monitor.core, "host_stats", return_value=stats):
                 monitor.tick()  # warm-up
                 self.assertEqual(total(), start)
                 monitor.tick()
-                self.assertEqual(total(), start + 7)
+                self.assertEqual(total(), start + 9)
                 with patch.object(server.store, "write_samples", side_effect=OSError("full")):
                     with self.assertLogs("promenthus.collector", level="ERROR"):
                         with self.assertRaises(api.PersistenceError):
                             monitor.tick()
-                self.assertEqual(total(), start + 7)
+                self.assertEqual(total(), start + 9)
             batch = [{"name": "test.counter.a", "value": 1}, {"name": "test.counter.b", "value": 2}]
             self.assertEqual(self._call(port, "/api/samples", "POST", batch)[0], 200)
-            self.assertEqual(total(), start + 9)
+            self.assertEqual(total(), start + 11)
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=5) as res:
-                self.assertIn(f"promenthus_samples_ingested_total {start + 9}", res.read().decode())
+                self.assertIn(f"promenthus_samples_ingested_total {start + 11}", res.read().decode())
         finally:
             self._stop(server, thread)
         server, thread = self._start()
         try:
             port = server.server_address[1]
-            self.assertEqual(total(), start + 9)
+            self.assertEqual(total(), start + 11)
         finally:
             self._stop(server, thread)
 

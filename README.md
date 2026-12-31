@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/pratik1554/promenthus/actions/workflows/ci.yml/badge.svg)](https://github.com/pratik1554/promenthus/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-![Version](https://img.shields.io/badge/version-0.8.0-blue)
+![Version](https://img.shields.io/badge/version-0.9.0-blue)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Ubuntu%2024.04-lightgrey)
-![Tests](https://img.shields.io/badge/tests-105%20Python%20%2B%206%20UI%20%2B%20ASan%2FTSan-brightgreen)
+![Tests](https://img.shields.io/badge/tests-113%20Python%20%2B%2018%20UI%20%2B%20ASan%2FTSan-brightgreen)
 
 **A real-time host monitoring platform in three layers** — a native C metrics engine,
 a Python routing/alerting layer (stdlib only), and a TypeScript dashboard (tsc only).
@@ -79,17 +79,18 @@ runtime; hot-path storage and sampling in C; one FFI call per HTTP request or co
 
 | Layer | Boundary | Responsibility |
 | --- | --- | --- |
-| TypeScript UI (`ui/`) | HTTP/1.1 JSON, polling every 2 s (configurable) | Host / Overview / Metrics / Alerts views, chart modal, token settings |
+| TypeScript UI (`ui/`) | HTTP/1.1 JSON, polling every 2 s (configurable, paused when tab hidden) | Host / Overview / Metrics / Alerts views, chart modal, token settings |
 | Python routing & API (`routing/`) | ctypes FFI, batched calls | HTTP API, collector thread, rule engine, router, webhooks, forecasting |
-| C core (`core/`) | Win32 APIs / Linux `/proc` | Series storage (FNV-1a hash table, ring buffers), host + process sampling |
+| C core (`core/`) | Win32 APIs / Linux `/proc` | 64-shard striped series storage, host + process + network sampling, isolated `promenthus_ctx_t` handles |
 
 Every 2-second tick: **sample → ingest → evaluate rules → route → notify → record**.
 See the [alert-flow diagram](docs/diagrams/alert-flow.svg).
 
 ## Features
 
-- **Live host telemetry** — CPU %, memory %, disk-space %, disk throughput (B/s) and IOPS, plus
-  top processes sortable by CPU or memory.
+- **Live host telemetry** — CPU %, memory %, disk-space % (mount configurable via `PROMENTHUS_DISK_PATH`),
+  disk throughput (B/s) and IOPS, network RX/TX throughput (B/s, non-loopback NICs), plus top processes
+  sortable by CPU or memory.
 - **Threshold alerting** — `ok → pending → firing → resolved` state machine with `for_seconds`
   hold-down, severity, summary and runbook text per rule. Evaluated on every tick **and on ingest**
   across **all rule series**; stale sources resolve automatically.
@@ -97,7 +98,8 @@ See the [alert-flow diagram](docs/diagrams/alert-flow.svg).
   falling trends); Forecast banners appear when breach is under 1 hour away.
 - **Anomaly detection** — series deviating ≥ 3σ from their recent mean are flagged.
 - **Silences** — mute a rule for N minutes; state keeps tracking, nothing routes/toasts.
-- **Webhooks** — firing alerts POST a JSON payload to receiver webhook URLs (3 s timeout, delivery log).
+- **Webhooks** — firing alerts POST a JSON payload to receiver webhook URLs (3 s timeout, delivery log),
+  hardened against SSRF (http/https only, link-local/metadata block, no redirects, optional `webhook_secret` HMAC).
 - **Rules CRUD & hot reload** — add / edit / delete rules via the Alerts UI or API; persisted to
   `rules.json` and hot-reloaded (also watched on disk for hand edits).
 - **Threshold suggestions** — `GET /api/suggest` returns a percentile of a series' ring.
@@ -152,13 +154,24 @@ runtime image. Full Docker, Linux `systemd` and Windows autostart/service steps 
 # from routing/ (python on Windows, python3 on Linux)
 python -m promenthus.api --host 127.0.0.1 --port 8300 --interval 2 --token <secret>
 # flags: --no-collector disables host sampling; --token reads PROMENTHUS_TOKEN;
-#        --db-path sets the SQLite file (default routing/data/promenthus.db, or PROMENTHUS_DB_PATH)
+#        --db-path sets the SQLite file (default routing/data/promenthus.db, or PROMENTHUS_DB_PATH);
+#        --allowed-origins <origins> sets extra browser Origins (or PROMENTHUS_ALLOWED_ORIGINS);
+#        --enable-simulate enables load simulator on non-loopback binds (or PROMENTHUS_ENABLE_SIMULATE=1)
 ```
 
 - When `--token` is set, send header `X-Promenthus-Token: <secret>`. In the dashboard click the
   **key icon** in the topbar to enter it (stored in `sessionStorage`).
 - **Environment override:** `PROMENTHUS_CORE_PATH=/path/to/library` forces a specific shared library
   if you run the Python package outside the repo layout.
+- **Mount override & network I/O:** set `PROMENTHUS_DISK_PATH` (e.g. `D:\` or `/data`) to choose which
+  volume `host.disk.usage` monitors (shown in the Host gauge title); `host.net.rx.bps` / `host.net.tx.bps`
+  sample non-loopback NICs (`GetIfTable2` on Windows, `/proc/net/dev` on Linux).
+- **Browser Origin policy:** requests without an `Origin` header (CLI/scripts) or whose `Origin` host:port
+  matches the `Host` header (same-origin — covers Docker port mapping, LAN IPs, and proxies preserving `Host`)
+  are accepted. Behind a proxy that rewrites `Host`, set `--allowed-origins` / `PROMENTHUS_ALLOWED_ORIGINS`.
+- **Health probes:** `GET /healthz` is **unauthenticated** and returns only `{"status": "ok"|"degraded"}`
+  (used by the Dockerfile `HEALTHCHECK`); `/api/health` keeps detailed diagnostics and requires `--token`
+  when a token is configured.
 
 ## Configuration & Alerting
 
@@ -193,9 +206,10 @@ A background collector (default every 2 s) samples the machine and ingests:
 | --- | --- | --- | --- |
 | `host.cpu.usage` | CPU utilization % | `GetSystemTimes` deltas | `/proc/stat` deltas |
 | `host.mem.usage` | Memory used % | `GlobalMemoryStatusEx` | `/proc/meminfo` |
-| `host.disk.usage` | Volume space used % | `C:\` (`GetDiskFreeSpaceEx`) | `/` (`statvfs`) |
+| `host.disk.usage` | Volume space used % (`PROMENTHUS_DISK_PATH` overrides mount) | `C:\` / env path (`GetDiskFreeSpaceExW`) | `/` / env path (`statvfs`) |
 | `host.disk.read.bps` / `write.bps` | Disk throughput bytes/s | PDH `PhysicalDisk` | `/proc/diskstats` sectors |
 | `host.disk.read.iops` / `write.iops` | Disk IOPS | PDH `PhysicalDisk` | `/proc/diskstats` ops |
+| `host.net.rx.bps` / `host.net.tx.bps` | Network RX / TX throughput bytes/s (non-loopback NICs) | `GetIfTable2` octet deltas | `/proc/net/dev` deltas (excl. `lo`) |
 | *(process list)* | Top processes by CPU or RAM | `GetProcessTimes` + PSAPI | `/proc/<pid>/stat` + `statm` |
 
 ## Persistence & Retention
@@ -221,7 +235,7 @@ WAL mode, zero new dependencies):
 - **DB location** — change with `--db-path` or `PROMENTHUS_DB_PATH` (git-ignored `routing/data/`).
   Retention pruning runs hourly, including with `--no-collector`. Raw data is pruned in whole minutes.
 - **Samples ingested** counts each accepted host or API sample once. A successful host tick
-  adds seven samples. Warm-up, rejected writes and startup restoration add none. Previously
+  adds nine samples (CPU, memory, disk usage, 4 disk I/O rates, network RX/TX). Warm-up, rejected writes and startup restoration add none. Previously
   collected host samples are not backfilled into the cumulative counter.
 - **Late samples** — the newest timestamp determines the current reading. Writing the same series
   and second again replaces the value and recalculates that minute's aggregate. If only the
@@ -235,10 +249,11 @@ WAL mode, zero new dependencies):
 
 | Endpoint | Description |
 | --- | --- |
-| `GET /api/health` | Health check with collector liveness, last-tick age and last error (`ok` / `degraded`) |
+| `GET /healthz` | Public liveness/readiness probe returning only `{"status": "ok"|"degraded"}` (never requires token) |
+| `GET /api/health` | Detailed health with collector liveness, last-tick age and last error (`ok` / `degraded`; token-protected when `--token` set) |
 | `GET /api/version` | Python API and C core version strings |
 | `GET /api/stats` | Series count, samples ingested, alerts routed, uptime, versions |
-| `GET /api/host` | Latest host snapshot (CPU, memory, disk I/O, disk space) + collector state |
+| `GET /api/host` | Latest host snapshot (CPU, memory, disk I/O, disk space, network RX/TX, `disk_path`) + collector state |
 | `GET /api/alerts/active` | Rules with live value/state, `eta_seconds`, silences; events; deliveries; anomalies |
 | `GET /api/processes?limit=&sort=` | Top processes by `cpu` or `memory` |
 | `GET /api/suggest?series=&percentile=` | Percentile of a series' ring (threshold suggestion) |
@@ -283,15 +298,18 @@ curl -X POST http://127.0.0.1:8300/api/simulate -H "Content-Type: application/js
 - Ring buffers grow lazily from 16 to 4,096 points on demand (max 64 KB per full series); SQLite
   holds the durable 24 h raw + 30-day rollup history; query results are timestamp-sorted and
   deduplicated by `ts`.
-- Queries run under shared (reader) locks and in parallel; ingest takes an exclusive lock.
+- Storage is striped into **64 independent shards**, each with its own RW lock, hash table and series list;
+  batch ingest resolves `series_t*` pointers once using a counting sort computed **before** taking locks.
 - Series list names are cached across requests; `/metrics` output is cached for 1 s.
 - HTTP server is threaded with HTTP/1.1 keep-alive, 128-deep accept queue and 256-thread cap.
 
 ## Testing & CI
 
-- **105 Python unittests** covering storage, API endpoints, security hardening (incl. desync & CSRF),
-  rules CRUD and state machine, silences, webhooks, forecasting/anomalies, collector behaviour, and
-  **SQLite persistence** (store units + a real server-restart integration test).
+- **113 Python unittests** covering storage, API endpoints, security hardening (incl. desync, CSRF, Origin
+  and webhook SSRF), rules CRUD and state machine, silences, webhooks (HMAC/retries/DLQ), forecasting/anomalies,
+  multi-instance `AppState` + `IsolatedCore` isolation, network/mount telemetry, and **SQLite persistence**.
+- **18 Node UI tests** (`node --test ui/tests`, zero npm test dependencies) covering `format.ts` formatting
+  edges, `api.ts` token injection/`ApiError`/URL encoding with mocked `fetch`, and `sparkline.ts` scaling/NaN edges.
 - **C test harness** (`core/tests/test_core.c`) run via `ctest` in both build scripts: ring growth/wrap
   to 4,096, atomic batch validation, same-timestamp overwrite, process sorting, host stats sanity.
 - **CI** (`.github/workflows/ci.yml`) runs a matrix of `windows-latest` and `ubuntu-24.04` on every
@@ -328,12 +346,12 @@ cd routing && python3 -m unittest discover -s tests -t . -v
 promenthus/
 ├── core/
 │   ├── include/promenthus.h            # C ABI (ingest, query, host stats, top processes)
-│   ├── src/core.c                      # hash table + ring buffer engine
-│   ├── src/collector.c                 # Win32 host & process samplers
-│   ├── src/collector_linux.c           # Linux /proc & statvfs samplers
+│   ├── src/core.c                      # 64-shard lock-striped engine + isolated promenthus_ctx_t handles
+│   ├── src/collector.c                 # Win32 host, network & process samplers
+│   ├── src/collector_linux.c           # Linux /proc, statvfs & network samplers
 │   └── tests/test_core.c               # C test harness (ctest)
 ├── routing/
-│   ├── promenthus/                     # api, collector, rules, analysis, router, binding
+│   ├── promenthus/                     # api (CLI/factory), server (AppState/Handler), simulator, collector, store, webhooks, rules, binding
 │   ├── rules.json, receivers.json      # alert rules and receivers (+ webhooks)
 │   ├── data/                           # SQLite DB (runtime, git-ignored)
 │   └── tests/                          # Python unittest suites (incl. store tests)
@@ -350,14 +368,14 @@ promenthus/
 
 | Metric | Value |
 | --- | --- |
-| Source lines (C + Python + UI + scripts) | **9,782 lines** |
-| — C core + C tests (6 files) | 1,580 lines |
-| — Python routing (excl. tests) | 2,478 lines |
-| — Python tests | 1,949 lines (105 tests) |
-| — TypeScript + CSS + HTML (14 files) | 3,692 lines |
-| Automated tests | **105 Python tests + 6 UI tests + C harness (ctest)** |
+| Core source + test lines (C + Python + UI) | **10,156 lines** |
+| — C core + headers + C tests (6 files) | 1,691 lines |
+| — Python routing (excl. tests) | 2,591 lines |
+| — Python tests | 2,156 lines (113 tests) |
+| — TypeScript + CSS + HTML (14 files) | 3,718 lines |
+| Automated tests | **113 Python tests + 18 UI tests + C harness (ctest) + ctx isolation tests** |
 | Platforms | **Windows (10/11, Server 2019+)** and **Ubuntu 24.04 LTS** |
-| HTTP routes | 16 `/api` paths (incl. CRUD subpaths) + Prometheus `/metrics` |
+| HTTP routes | 16 `/api` paths (incl. CRUD subpaths) + `/healthz` + Prometheus `/metrics` |
 | UI views | 4 (Host, Overview, Metrics, Alerts) + chart explorer modal |
 | Screenshots / diagrams | 5 live screenshots, 2 architecture diagrams |
 | Runtime dependencies | **None** — stdlib Python, OS-linked C, dependency-free UI |
@@ -380,67 +398,63 @@ Measured on an **Intel Core i5-9300H** (8 logical cores, 15.9 GB RAM), **Windows
 [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)). Targets shown are the review's suggested targets — **only
 measured values are claimed**.
 
-| Benchmark | Target | **Measured (v0.8)** |
+| Benchmark | Target | **Measured (v0.9)** |
 | --- | ---: | ---: |
-| Native C — single-sample ingest | ≥ 1M samples/s | **5.00M samples/s** |
-| Native C — batch ingest (10k/batch across shards) | ≥ 1M samples/s | **6.26M samples/s** |
-| Native C — `query_last` p99 latency | < 100 µs | **0.301 µs** (mean 0.201 µs) |
-| HTTP `/api/health` p99 @ 100 clients | < 50 ms | **27.94 ms** (**0 errors**, 4,449 req/s) |
-| HTTP `/api/query` p99 @ 100 clients | < 50 ms | **28.43 ms** (**0 errors**) |
-| Concurrent clients / active series | ≥ 100 / 100,000 | **100 clients (0 errors)** / **100k series** (p99 **9.6 µs** random keys) |
-| Idle CPU / idle RSS (15 s soak) | < 1% / < 50 MB | **0.21% CPU / 38.1 MB RSS** (0.00 MB growth) |
+| Native C — single-sample ingest | ≥ 1M samples/s | **4.88M samples/s** |
+| Native C — batch ingest (10k/batch across shards) | ≥ 1M samples/s | **7.95M samples/s** |
+| Native C — `query_last` p99 latency | < 100 µs | **0.40 µs** (mean 0.215 µs) |
+| HTTP `/api/health` p99 @ 100 clients | < 50 ms | **30.47 ms** (**0 errors**, 4,398 req/s) |
+| HTTP `/api/query` p99 @ 100 clients | < 50 ms | **30.34 ms** (**0 errors**) |
+| Concurrent clients / active series | ≥ 100 / 100,000 | **100 clients (0 errors)** / **100k series** (p99 **9.1 µs** random keys) |
+| Idle CPU / idle RSS (15 s soak) | < 1% / < 50 MB | **0.21% CPU / 38.0 MB RSS** (0.00 MB growth) |
 | 24-hour stability run | 24 h | Weekly 5.5 h soak in CI (hosted 6 h job cap) + script for 24 h on self-hosted; **24 h not claimed** |
 
 ![Ingest throughput across layers](benchmarks/results/throughput_log.svg)
 
-| Other layers measured (v0.8) | Result |
+| Other layers measured (v0.9) | Result |
 | --- | --- |
-| SQLite — row per tx / batch 100 / batch 1,000 (persisted + rollups) | 15.3k / 295k / **441k samples/s** |
-| Python ctypes — single / batch | 808k / 842k samples/s (`query_last` avg **1.86 µs**) |
-| Full HTTP `POST /api/samples` (batch 50, 10 clients, persisted) | **59.0k samples/s** (0 errors) |
+| SQLite — row per tx / batch 100 / batch 1,000 (persisted + rollups) | 15.4k / 282k / **407k samples/s** |
+| Python ctypes — single / batch | 752k / 828k samples/s (`query_last` avg **1.96 µs**) |
+| Full HTTP `POST /api/samples` (batch 50, 10 clients, persisted) | **58.1k samples/s** (0 errors) |
 | SQLite raw size | **28.2 bytes/sample** |
 
-**Lock striping fixed parallel-writer collapse (measured before → after on the same machine):**
+**Parallel-writer scaling (measured on the same machine):**
 
-| Writer threads | v0.7 single global lock | **v0.8 64-shard striped locks** |
+| Writer threads | v0.7 single global lock | **v0.9 64-shard striped + pre-lock grouping** |
 | ---: | ---: | ---: |
-| 1 | 17.91M samples/s | **13.65M samples/s** |
-| 2 | 10.72M samples/s | **19.12M samples/s** |
-| 4 | 9.32M samples/s | **28.84M samples/s** |
-| 8 | 9.12M samples/s | **27.61M samples/s** |
+| 1 | 17.91M samples/s | **20.51M samples/s** |
+| 2 | 10.72M samples/s | **26.74M samples/s** |
+| 4 | 9.32M samples/s | **35.80M samples/s** |
+| 8 | 9.12M samples/s | **32.80M samples/s** |
 
-Parallel writers now scale with core count (**~3× faster at 4–8 writers** vs v0.7) instead of collapsing.
-Batching in C groups samples per shard so each batch takes at most one lock per shard per pass (no nested
-locks), caching resolved `series_t*` pointers. Also includes isolated `promenthus_ctx_t` instances
-(`promenthus_create`/`promenthus_destroy`) and deterministic creation-order series listing.
+Moving the batch counting sort **above** Pass 1 (locking only each shard's pre-grouped slice) cut work under
+each shard lock by up to 64×: multi-shard batch ingest rose from 6.26M (v0.8) → **7.95M samples/s** (+27%) and
+4-writer throughput reached **35.80M samples/s** (~3.8× v0.7's 9.32M).
 
-**Security, reliability & CI gates (v0.8)**
-- **Webhook SSRF protection**: `http`/`https` only, no embedded credentials, **redirects blocked**, cloud
-  metadata / link-local IPs blocked (`169.254.x.x`, `fe80::/10`, IPv4-mapped), and strict private-IP mode
-  (`PROMENTHUS_BLOCK_PRIVATE_WEBHOOKS=1`). Optional per-receiver **`webhook_secret`** adds
-  `X-Promenthus-Signature: sha256=...` HMAC signatures.
-- **512-PID cache wipe fixed** in both Win32 and Linux process samplers with double-buffered active-PID tables.
-- **Per-server `AppState`** (no shared module globals — tested by running two token-isolated servers in-process).
-  `_origin_ok()` enforced on DELETE; load simulator requires `--enable-simulate` on non-loopback binds.
-- **Sanitizers**: ASan + UBSan verified locally on Windows (unit, ctx create/destroy and stress suites).
-  CI runs **blocking ASan+UBSan** on Ubuntu, **blocking TSan** (`continue-on-error` removed), **coverage gate
-  ≥80%** (measured **86%** locally on **105 Python tests**), **Node built-in UI tests** (6 `format.test.mjs`
-  tests, zero npm deps), and a **weekly 5.5 h soak workflow** (`soak.yml`, fits GitHub's 6 h job cap).
-- **Isolated concurrency bug found & fixed**: stress testing caught a count/index race (`series_count` vs
-  `all_list` under concurrent creation); `series_count()` now reads `all_count` under `all_lock`, verified
-  5/5 clean runs under ASan/UBSan and 5/5 Release runs.
+**Security, reliability & CI gates (v0.9)**
+- **Webhook SSRF protection** (http/https only, credentials rejected, redirect blocking, link-local/metadata
+  block incl. IPv4-mapped, strict private mode `PROMENTHUS_BLOCK_PRIVATE_WEBHOOKS`, HMAC signatures) — residual
+  DNS-rebinding TOCTOU window explicitly documented with mitigations in [SECURITY.md](SECURITY.md).
+- **Per-server `AppState` + per-server `IsolatedCore` C instances** — each server owns its own `promenthus_ctx_t`
+  and closes it on shutdown (POSIX rwlocks destroyed too); verified two servers in one process see disjoint series.
+- **API hardening & deployment**: `_origin_ok()` on DELETE + `--allowed-origins` / Host-header same-origin support;
+  public `/healthz` + Dockerfile `HEALTHCHECK`; `--enable-simulate` required on non-loopback binds; `api.py` split
+  into `api.py` (CLI/factory), `server.py` (`AppState`, `Handler`) and `simulator.py`.
+- **Sanitizers & tests**: ASan+UBSan verified locally on Windows (unit + ctx create/destroy + stress pass 2/2);
+  CI runs blocking ASan+UBSan, **blocking TSan**, **coverage ≥80%** (measured **86%** on 113 Python tests), **18 Node UI tests**
+  (`node --test ui/tests` — zero npm deps), and weekly 5.5 h soak workflow.
 
-**Deployment**: multi-stage `Dockerfile` (runs C tests in builder), `docker-compose.yml`, systemd unit
-(`deploy/promenthus.service`) and Windows autostart/service guide in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+**Deployment**: multi-stage `Dockerfile` (runs C tests in builder, built-in `/healthz` `HEALTHCHECK`),
+`docker-compose.yml`, systemd unit (`deploy/promenthus.service`) and Windows guide in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
 Reproduce: build (`.\build.cmd` or `bash scripts/build.sh`), then run `python benchmarks/run_all.py`
 (`python3` on Linux).
 
 ## Roadmap
 
-Multi-dimensional labels & multi-mount / network-interface metrics, external `/metrics` scrape targets
-& remote agents, automated incident diagnosis & incident timeline, SSE live streaming, SLO / error budgets,
-compressed SQLite chunks (Gorilla/zlib) with async batched flush, and native binaries.
+Multi-dimensional labels & per-interface/multi-mount series, external `/metrics` scrape targets & remote agents,
+automated incident diagnosis & incident timeline, SSE live streaming, SLO / error budgets, compressed SQLite
+chunks (Gorilla/zlib) with async batched flush, and native binaries.
 
 ## References, Credits & License
 

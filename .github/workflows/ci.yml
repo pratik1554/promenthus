@@ -21,7 +21,7 @@ jobs:
 
       - name: UI unit tests (Node built-in test runner, zero npm test deps)
         shell: powershell
-        run: node --test ui/tests/format.test.mjs
+        run: node --test ui/tests
 
   build-test-ubuntu:
     runs-on: ubuntu-24.04
@@ -39,7 +39,7 @@ jobs:
         run: python3 -m unittest discover -s tests -t . -v
 
       - name: UI unit tests
-        run: node --test ui/tests/format.test.mjs
+        run: node --test ui/tests
 
       - name: Native benchmark smoke test
         timeout-minutes: 3

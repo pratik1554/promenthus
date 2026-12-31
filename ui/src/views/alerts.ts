@@ -409,12 +409,12 @@ export function createAlertsView(): View {
     }
   }
 
-  async function refresh(): Promise<void> {
+  async function refresh(preloadedAlerts?: ActiveAlerts): Promise<void> {
     if (!receiversList) return;
     try {
       const [receivers, active]: [{ receivers: Receiver[] }, ActiveAlerts] = await Promise.all([
         api.receivers(),
-        api.activeAlerts(),
+        preloadedAlerts ? Promise.resolve(preloadedAlerts) : api.activeAlerts(),
       ]);
       renderReceivers(receivers.receivers);
       renderLimits(active.rules);

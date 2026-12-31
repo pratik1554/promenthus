@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(promenthus VERSION 0.8.0 LANGUAGES C)
+project(promenthus VERSION 0.9.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -34,7 +34,7 @@ set_target_properties(promenthus-core PROPERTIES
 )
 if(WIN32)
     set_target_properties(promenthus-core PROPERTIES PREFIX "")
-    target_link_libraries(promenthus-core PRIVATE pdh psapi)
+    target_link_libraries(promenthus-core PRIVATE pdh psapi iphlpapi)
 else()
     find_package(Threads REQUIRED)
     target_link_libraries(promenthus-core PRIVATE Threads::Threads)

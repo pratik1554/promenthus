@@ -47,6 +47,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # routing/promenthus/binding.py == /app here, so /app/ui/dist matches the layout.
 VOLUME ["/data"]
 EXPOSE 8300
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8300/healthz', timeout=3)"]
 USER promenthus
 
 WORKDIR /app/routing

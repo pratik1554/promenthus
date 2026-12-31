@@ -1,4 +1,4 @@
-import { ApiError, api, getToken, setToken, type RuleState } from "./api.js";
+import { ApiError, api, getToken, setToken, type ActiveAlerts, type RuleState } from "./api.js";
 import { h, toast } from "./dom.js";
 import { formatValue } from "./format.js";
 import { icon } from "./icons.js";
@@ -164,16 +164,17 @@ async function tick(): Promise<void> {
       }
       return;
     }
+    let active: ActiveAlerts | undefined;
     try {
-      await currentView?.refresh();
-    } catch {
-      /* view-level errors are handled inside each view */
-    }
-    try {
-      const active = await api.activeAlerts();
+      active = await api.activeAlerts();
       updateAlertIndicator(active.rules);
     } catch {
       /* ignore */
+    }
+    try {
+      await currentView?.refresh(active);
+    } catch {
+      /* view-level errors are handled inside each view */
     }
   } finally {
     ticking = false;
@@ -182,7 +183,7 @@ async function tick(): Promise<void> {
 
 function schedule(): void {
   if (tickTimer !== null) window.clearInterval(tickTimer);
-  tickTimer = refreshMs > 0 ? window.setInterval(() => void tick(), refreshMs) : null;
+  tickTimer = refreshMs > 0 && !document.hidden ? window.setInterval(() => void tick(), refreshMs) : null;
 }
 
 function init(): void {
@@ -208,6 +209,14 @@ function init(): void {
       schedule();
     });
   }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) schedule();
+    else {
+      schedule();
+      void tick();
+    }
+  });
 
   window.addEventListener("hashchange", renderRoute);
   renderRoute();

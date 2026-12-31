@@ -48,6 +48,8 @@ typedef struct {
     unsigned long long disk_used_bytes;
     double disk_percent;
     long long sampled_at;
+    double net_rx_bps;
+    double net_tx_bps;
 } promenthus_host_stats_t;
 
 typedef struct {

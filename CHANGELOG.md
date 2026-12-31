@@ -3,6 +3,38 @@
 All notable changes to Promenthus are documented here. The format is loosely based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.9.0] — 2026-12-31
+
+### Added
+
+- **Network I/O & configurable mount**: `net_rx_bps` / `net_tx_bps` in `promenthus_host_stats_t` (Windows `GetIfTable2`
+  via `iphlpapi` skipping loopback adapters; Linux `/proc/net/dev` excluding `lo`, monotonic deltas), ingested as
+  `host.net.rx.bps` / `host.net.tx.bps`, with **Network RX / Network TX** live sparkline tiles on the Host view and
+  mount label in the Disk Space gauge. `PROMENTHUS_DISK_PATH` overrides the monitored volume/path.
+- **`GET /healthz`**: public unauthenticated health probe returning only `{"status": "ok"|"degraded"}`; `Dockerfile`
+  now defines a `HEALTHCHECK` using `/healthz`. `/api/health` keeps detailed diagnostics (token-protected).
+- **`--allowed-origins` / `PROMENTHUS_ALLOWED_ORIGINS`** and `Host`-header same-origin matching in `_origin_ok()` so
+  dashboard POST/PUT/DELETE work behind Docker port mappings, LAN IPs and HTTPS reverse proxies preserving `Host`,
+  while cross-origin and cross-port loopback requests still get 403.
+- **`docker-compose.yml`** passes `PROMENTHUS_ALLOWED_ORIGINS` and `PROMENTHUS_DISK_PATH`.
+- **18 Node UI tests** (`format.test.mjs`, `api.test.mjs`, `sparkline.test.mjs`, run via `node --test ui/tests` in CI).
+- **New test suite** `tests/test_v9_review.py` (113 Python tests total).
+
+### Changed / Fixed
+
+- **C batch counting sort moved before Pass 1** (`core.c`): pre-groups indices by shard before locking, reducing
+  work under shard write locks by up to 64× — measured multi-shard batch ingest rose from **6.26M → 7.95M samples/s**
+  and parallel writer scaling improved to 20.51M / 26.74M / **35.80M** / 32.80M samples/s (1/2/4/8 threads).
+- **`pthread_rwlock_destroy()`** called on all shard locks and `all_lock` in `promenthus_destroy()` on POSIX.
+- **`create_server()` uses `load_isolated_core()` per server** and closes it in `Server.server_close()` — two servers
+  in the same process now have fully independent series namespaces (plus independent tokens and stats).
+- **UI polling efficiency**: polling timer pauses when `document.hidden` and resumes immediately on tab visibility;
+  `main.ts` passes its single `/api/alerts/active` fetch to views (`refresh(preloadedAlerts)`) instead of double-fetching.
+- **`api.py` split**: into `simulator.py` (burners/reaping), `server.py` (`AppState`, `Server`, `Handler`) and thin
+  `api.py` (`create_server`, `main` + backward-compatible re-exports; `api.py` now ~120 lines and 92% covered).
+- **`SECURITY.md`** updated: current version support table, `/healthz`/Origin policies, and explicit DNS-rebinding
+  TOCTOU risk + mitigations.
+
 ## [0.8.0] — 2026-12-30
 
 ### Added
@@ -164,6 +196,7 @@ All notable changes to Promenthus are documented here. The format is loosely bas
 
 - Initial three-layer skeleton (C core DLL, Python ctypes routing + HTTP API, TypeScript dashboard).
 
+[0.9.0]: https://github.com/pratik1554/promenthus
 [0.8.0]: https://github.com/pratik1554/promenthus
 [0.7.0]: https://github.com/pratik1554/promenthus
 [0.6.0]: https://github.com/pratik1554/promenthus

@@ -97,3 +97,20 @@ nssm start Promenthus
 ```
 
 (`PROMENTHUS_DB_PATH` directory must exist and be writable by the service account.)
+
+## 4. Reverse proxy, healthchecks and mount override
+
+- **Healthchecks (`/healthz`)**: `GET /healthz` never requires a token and returns only
+  `{"status": "ok"}` or `{"status": "degraded"}` — ideal for Docker, Kubernetes probes and load balancers.
+  (The `Dockerfile` already uses it for `HEALTHCHECK`.) Detailed diagnostics stay at `/api/health`.
+- **Reverse proxy behind HTTPS (Nginx / Caddy)**:
+  - If the proxy passes the original `Host` header through (`proxy_set_header Host $host;`), Promenthus accepts
+    browser `Origin` values whose host:port matches `Host` automatically (HTTPS `Origin` supported).
+  - If the proxy rewrites `Host` to an internal address, add `--allowed-origins https://monitor.example.com` to
+    `ExecStart` (or set `Environment=PROMENTHUS_ALLOWED_ORIGINS=https://monitor.example.com` in a systemd drop-in,
+    or `PROMENTHUS_ALLOWED_ORIGINS` in `docker-compose.yml`).
+- **Monitored disk mount (`PROMENTHUS_DISK_PATH`)**: defaults to `C:\` on Windows hosts and `/` on Linux
+  (and inside Linux containers). On Linux servers set `PROMENTHUS_DISK_PATH=/data` (and bind-mount `/data`
+  into the container if using Docker, e.g. `-v /data:/data -e PROMENTHUS_DISK_PATH=/data`) to monitor a data volume.
+  Disk throughput/IOPS continue to cover all physical disks.
+

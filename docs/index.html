@@ -156,7 +156,7 @@
     <a class="nav-link" href="#persistence-notes">Persistence</a>
     <a class="nav-link" href="#benchmarks">Benchmarks</a>
     <a class="nav-link" href="#roadmap">Roadmap</a>
-    <div class="side-foot">promenthus-core 0.8.0 · API v0.8.0</div>
+    <div class="side-foot">promenthus-core 0.9.0 · API v0.9.0</div>
   </nav>
 
   <main>
@@ -173,7 +173,7 @@
         <span class="badge b-cyan">Python 3.11+ · stdlib-only</span>
         <span class="badge b-violet">TypeScript UI · zero deps</span>
         <span class="badge b-blue">Windows · Ubuntu 24.04</span>
-        <span class="badge b-green">SQLite · 105 Python + 6 UI tests</span>
+        <span class="badge b-green">SQLite · 113 Python + 18 UI tests</span>
       </div>
       <div class="grid-3" style="margin-top: 22px;">
         <div class="card">
@@ -441,7 +441,7 @@ cd routing
 python -m unittest discover -s tests -t . -v</code></pre>
         </div>
       </div>
-      <p class="faint" style="margin-top: 10px;">105 Python tests (incl. security/webhook, CLI/config and reliability suites) + 6 Node UI tests + C unit/stress harnesses (ctest) cover storage, API, validation, security hardening, rules CRUD, silences, webhooks, analysis, collector behaviour and SQLite persistence. CI matrix: windows-latest + ubuntu-24.04, plus ASan/UBSan, ThreadSanitizer (blocking) and coverage (≥80%) jobs.</p>
+      <p class="faint" style="margin-top: 10px;">113 Python tests (incl. security/webhook, CLI/config and reliability suites) + 18 Node UI tests + C unit/stress harnesses (ctest) cover storage, API, validation, security hardening, rules CRUD, silences, webhooks, analysis, collector behaviour and SQLite persistence. CI matrix: windows-latest + ubuntu-24.04, plus ASan/UBSan, ThreadSanitizer (blocking) and coverage (≥80%) jobs.</p>
     </section>
 
     <section id="troubleshooting">
@@ -470,14 +470,14 @@ python -m unittest discover -s tests -t . -v</code></pre>
         <table>
           <thead><tr><th>Benchmark</th><th>Target</th><th>Measured</th></tr></thead>
           <tbody>
-            <tr><td>Native C — single ingest</td><td>≥ 1M samples/s</td><td><strong>5.00M samples/s</strong></td></tr>
-            <tr><td>Native C — batch ingest (10k)</td><td>≥ 1M samples/s</td><td><strong>6.26M samples/s</strong></td></tr>
-            <tr><td>Native C — query_last p99</td><td>&lt; 100 µs</td><td><strong>0.301 µs</strong></td></tr>
-            <tr><td>HTTP /api/health p99 @ 100 clients</td><td>&lt; 50 ms</td><td><strong>27.94 ms</strong> (0 errors)</td></tr>
-            <tr><td>HTTP /api/query p99 @ 100 clients</td><td>&lt; 50 ms</td><td><strong>28.43 ms</strong> (0 errors)</td></tr>
-            <tr><td>100k active series</td><td>100,000</td><td>p99 <strong>9.6 µs</strong> (random keys), RSS 160.4 MB</td></tr>
-            <tr><td>Idle CPU / RSS (15 s soak)</td><td>&lt; 1% / &lt; 50 MB</td><td>0.21% CPU / 38.1 MB RSS (0.00 MB growth)</td></tr>
-            <tr><td>SQLite ingest (row / batch 1k)</td><td>—</td><td>15.3k / <strong>441k samples/s</strong> (28.2 B/sample)</td></tr>
+            <tr><td>Native C — single ingest</td><td>≥ 1M samples/s</td><td><strong>4.88M samples/s</strong></td></tr>
+            <tr><td>Native C — batch ingest (10k)</td><td>≥ 1M samples/s</td><td><strong>7.95M samples/s</strong></td></tr>
+            <tr><td>Native C — query_last p99</td><td>&lt; 100 µs</td><td><strong>0.40 µs</strong></td></tr>
+            <tr><td>HTTP /api/health p99 @ 100 clients</td><td>&lt; 50 ms</td><td><strong>30.47 ms</strong> (0 errors)</td></tr>
+            <tr><td>HTTP /api/query p99 @ 100 clients</td><td>&lt; 50 ms</td><td><strong>30.34 ms</strong> (0 errors)</td></tr>
+            <tr><td>100k active series</td><td>100,000</td><td>p99 <strong>9.1 µs</strong> (random keys), RSS 160.3 MB</td></tr>
+            <tr><td>Idle CPU / RSS (15 s soak)</td><td>&lt; 1% / &lt; 50 MB</td><td>0.21% CPU / 38.0 MB RSS (0.00 MB growth)</td></tr>
+            <tr><td>SQLite ingest (row / batch 1k)</td><td>—</td><td>15.4k / <strong>407k samples/s</strong> (28.2 B/sample)</td></tr>
             <tr><td>24-hour stability</td><td>24 h</td><td>Weekly 5.5 h soak in CI (hosted 6 h cap); script for 24 h — 24 h not claimed</td></tr>
           </tbody>
         </table>
@@ -486,10 +486,10 @@ python -m unittest discover -s tests -t . -v</code></pre>
       <div class="grid-2">
         <figure><img src="benchmarks/native_latency.svg" alt="Native C query_last latency" /><figcaption>Native C query_last latency (µs).</figcaption></figure>
         <figure><img src="benchmarks/http_latency.svg" alt="HTTP API latency by concurrency" /><figcaption>HTTP latency percentiles at 1 / 10 / 50 / 100 concurrent clients.</figcaption></figure>
-        <figure><img src="benchmarks/thread_scaling.svg" alt="Parallel writer scaling" /><figcaption>64-shard lock striping (v0.8): writers scale 13.65M / 19.12M / 28.84M / 27.61M at 1/2/4/8 threads (was 17.9M → 9.1M in v0.7).</figcaption></figure>
+        <figure><img src="benchmarks/thread_scaling.svg" alt="Parallel writer scaling" /><figcaption>64-shard striping + pre-lock batch grouping (v0.9): 20.51M / 26.74M / 35.80M / 32.80M samples/s at 1/2/4/8 writers (was 17.9M → 9.1M in v0.7).</figcaption></figure>
         <figure><img src="benchmarks/cardinality.svg" alt="Cardinality vs RSS" /><figcaption>Active series count vs RSS memory.</figcaption></figure>
       </div>
-      <p class="muted" style="margin-top: 10px;"><strong>Lock striping result (v0.8):</strong> 64-shard striped C core scaled 4-writer ingest from 9.32M → <strong>28.84M samples/s</strong> (~3.1×) with cached series pointers and one lock per shard per batch, plus isolated <code>promenthus_ctx_t</code> handles. <strong>Security:</strong> webhook SSRF defenses (http/https only, metadata/link-local block, no redirects, HMAC signatures, strict private mode), PID double-buffer fix, per-server <code>AppState</code>, <code>--enable-simulate</code> on non-loopback. <strong>CI:</strong> blocking ASan+UBSan and TSan on Ubuntu, ≥80% coverage gate (86% measured), Node UI tests. Deployment: Docker, systemd &amp; Windows guides in <a href="https://github.com/pratik1554/promenthus/blob/main/docs/DEPLOYMENT.md">docs/DEPLOYMENT.md</a>.</p>
+      <p class="muted" style="margin-top: 10px;"><strong>v0.9 result:</strong> pre-lock batch grouping on the 64-shard core lifted batch ingest to <strong>7.95M samples/s</strong> and 4-writer scaling to <strong>35.80M samples/s</strong> (~3.8× v0.7). Each server owns an isolated <code>promenthus_ctx_t</code> (POSIX locks destroyed). <strong>New telemetry:</strong> network RX/TX rates and <code>PROMENTHUS_DISK_PATH</code> mount override. <strong>Deployment hardening:</strong> public <code>/healthz</code> (+ Docker HEALTHCHECK), <code>--allowed-origins</code> &amp; Host-header Origin matching for proxies/LAN, UI polling paused in hidden tabs with shared alert fetch, <code>api.py</code> split into <code>api.py</code> / <code>server.py</code> / <code>simulator.py</code>. <strong>CI:</strong> blocking ASan+UBSan and TSan on Ubuntu, ≥80% coverage gate (86% measured on 113 Python tests), 18 Node UI tests, weekly 5.5 h soak. Deployment: <a href="https://github.com/pratik1554/promenthus/blob/main/docs/DEPLOYMENT.md">docs/DEPLOYMENT.md</a>.</p>
     </section>
 
     <section id="roadmap">
@@ -512,7 +512,7 @@ python -m unittest discover -s tests -t . -v</code></pre>
     </section>
 
     <footer class="page">
-      Promenthus v0.8.0 — documentation · open <code>docs/index.html</code> in any browser (no server required) · <a href="https://github.com/pratik1554/promenthus/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/pratik1554/promenthus/blob/main/CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/pratik1554/promenthus/blob/main/SECURITY.md">Security</a> · Licensed under the <a href="https://github.com/pratik1554/promenthus/blob/main/LICENSE">Apache License 2.0</a>.
+      Promenthus v0.9.0 — documentation · open <code>docs/index.html</code> in any browser (no server required) · <a href="https://github.com/pratik1554/promenthus/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/pratik1554/promenthus/blob/main/CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/pratik1554/promenthus/blob/main/SECURITY.md">Security</a> · Licensed under the <a href="https://github.com/pratik1554/promenthus/blob/main/LICENSE">Apache License 2.0</a>.
     </footer>
   </main>
 </div>

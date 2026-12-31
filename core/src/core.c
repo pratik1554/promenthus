@@ -20,7 +20,7 @@ static void unlock_w(shard_lock_t* l) { pthread_rwlock_unlock(l); }
 #endif
 
 #ifndef PROMENTHUS_VERSION
-#define PROMENTHUS_VERSION "0.8.0"
+#define PROMENTHUS_VERSION "0.9.0"
 #endif
 
 #define NUM_SHARDS 64
@@ -289,15 +289,31 @@ int promenthus_ctx_ingest_batch(promenthus_ctx_t* ctx, const promenthus_sample_i
     int created_n = 0;
     int rc = 0;
 
-    /* Pass 1: resolve/create all series shard-by-shard (ascending order), caching pointers. */
+    /* Counting sort input indices by shard BEFORE locking — keeps work under shard locks minimal. */
+    int shard_counts[NUM_SHARDS] = {0};
+    int offsets[NUM_SHARDS];
+    for (int i = 0; i < count; i++) shard_counts[shard_of[i]]++;
+    int acc = 0;
+    for (int si = 0; si < NUM_SHARDS; si++) {
+        offsets[si] = acc;
+        acc += shard_counts[si];
+    }
+    int fill[NUM_SHARDS];
+    for (int si = 0; si < NUM_SHARDS; si++) fill[si] = offsets[si];
+    for (int i = 0; i < count; i++) grouped[fill[shard_of[i]]++] = i;
+
+    /* Pass 1: resolve/create only this shard's slice (grouped), caching pointers. */
     for (int si = 0; si < NUM_SHARDS && rc == 0; si++) {
+        if (shard_counts[si] == 0) continue;
         shard_t* sh = &ctx->shards[si];
+        int start = offsets[si];
+        int end = start + shard_counts[si];
         lock_w(&sh->lock);
-        for (int i = 0; i < count; i++) {
-            if (shard_of[i] != si) continue;
-            series_t* s = find_in_shard(sh, samples[i].name);
+        for (int j = start; j < end; j++) {
+            int idx = grouped[j];
+            series_t* s = find_in_shard(sh, samples[idx].name);
             if (!s) {
-                s = create_in_shard(sh, ctx, samples[i].name);
+                s = create_in_shard(sh, ctx, samples[idx].name);
                 if (!s) {
                     rc = -2;
                     break;
@@ -306,7 +322,7 @@ int promenthus_ctx_ingest_batch(promenthus_ctx_t* ctx, const promenthus_sample_i
                 created[created_n].s = s;
                 created_n++;
             }
-            resolved[i] = s;
+            resolved[idx] = s;
         }
         unlock_w(&sh->lock);
     }
@@ -327,19 +343,6 @@ int promenthus_ctx_ingest_batch(promenthus_ctx_t* ctx, const promenthus_sample_i
         return rc;
     }
     free(created);
-
-    /* Group input indices by shard via counting sort, using cached series pointers. */
-    int shard_counts[NUM_SHARDS] = {0};
-    int offsets[NUM_SHARDS];
-    for (int i = 0; i < count; i++) shard_counts[shard_of[i]]++;
-    int acc = 0;
-    for (int si = 0; si < NUM_SHARDS; si++) {
-        offsets[si] = acc;
-        acc += shard_counts[si];
-    }
-    int fill[NUM_SHARDS];
-    for (int si = 0; si < NUM_SHARDS; si++) fill[si] = offsets[si];
-    for (int i = 0; i < count; i++) grouped[fill[shard_of[i]]++] = i;
 
     /* Pass 2: one exclusive lock per shard, appending to cached pointers (no find_series repeat). */
     for (int si = 0; si < NUM_SHARDS; si++) {
@@ -445,6 +448,10 @@ void promenthus_destroy(promenthus_ctx_t* handle) {
         free(ctx->shards[si].buckets);
         free(ctx->shards[si].list);
     }
+#ifndef _WIN32
+    pthread_rwlock_destroy(&ctx->all_lock);
+    for (int i = 0; i < NUM_SHARDS; i++) pthread_rwlock_destroy(&ctx->shards[i].lock);
+#endif
     free(ctx);
 }
 

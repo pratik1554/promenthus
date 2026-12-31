@@ -10,6 +10,10 @@ services:
       PROMENTHUS_TOKEN: ${PROMENTHUS_TOKEN:-}
       # Load simulator is disabled on non-loopback binds unless explicitly enabled:
       PROMENTHUS_ENABLE_SIMULATE: ${PROMENTHUS_ENABLE_SIMULATE:-0}
+      # Extra allowed browser Origins (comma-separated) if behind a reverse proxy that rewrites Host:
+      PROMENTHUS_ALLOWED_ORIGINS: ${PROMENTHUS_ALLOWED_ORIGINS:-}
+      # Mount/path to monitor for disk space (default C: on Windows host, / inside Linux container):
+      PROMENTHUS_DISK_PATH: ${PROMENTHUS_DISK_PATH:-/}
     volumes:
       - promenthus-data:/data
 

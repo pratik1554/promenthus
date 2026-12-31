@@ -67,6 +67,8 @@ class HostStats(ctypes.Structure):
         ("disk_used_bytes", ctypes.c_ulonglong),
         ("disk_percent", ctypes.c_double),
         ("sampled_at", ctypes.c_longlong),
+        ("net_rx_bps", ctypes.c_double),
+        ("net_tx_bps", ctypes.c_double),
     ]
 
 
@@ -201,6 +203,7 @@ class IsolatedCore:
 
     def __init__(self, lib):
         self._lib = lib
+        self._core = Core(lib)
         lib.promenthus_create.restype = ctypes.c_void_p
         lib.promenthus_create.argtypes = []
         lib.promenthus_destroy.argtypes = [ctypes.c_void_p]
@@ -225,12 +228,22 @@ class IsolatedCore:
             raise CoreError("promenthus_create returned NULL")
 
     def close(self):
-        if getattr(self, "_ctx", None):
-            self._lib.promenthus_destroy(self._ctx)
+        ctx = getattr(self, "_ctx", None)
+        if ctx:
             self._ctx = None
+            self._lib.promenthus_destroy(ctx)
 
     def __del__(self):
         self.close()
+
+    def version(self):
+        return self._core.version()
+
+    def host_stats(self):
+        return self._core.host_stats()
+
+    def top_processes(self, max_count=10, sort_by_memory=False):
+        return self._core.top_processes(max_count, sort_by_memory)
 
     def ingest_sample(self, name, value, ts):
         rc = self._lib.promenthus_ctx_ingest_sample(self._ctx, name.encode("utf-8"), float(value), int(ts))
@@ -275,6 +288,14 @@ class IsolatedCore:
 
     def series_count(self):
         return self._lib.promenthus_ctx_series_count(self._ctx)
+
+    def series(self):
+        names = []
+        buf = ctypes.create_string_buffer(MAX_NAME)
+        for i in range(self.series_count()):
+            if self._lib.promenthus_ctx_series_name(self._ctx, i, buf, MAX_NAME) == 0:
+                names.append(buf.value.decode("utf-8"))
+        return names
 
 
 def _load_lib(path=None):

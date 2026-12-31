@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import random
 import threading
 import time
@@ -25,12 +26,21 @@ SERIES_READ_BPS = "host.disk.read.bps"
 SERIES_WRITE_BPS = "host.disk.write.bps"
 SERIES_READ_IOPS = "host.disk.read.iops"
 SERIES_WRITE_IOPS = "host.disk.write.iops"
+SERIES_NET_RX = "host.net.rx.bps"
+SERIES_NET_TX = "host.net.tx.bps"
 
 MAX_EVENTS = 50
 MAX_DELIVERIES = 20
 FORECAST_HORIZON = 6 * 3600
 MAINTENANCE_INTERVAL = 3600
 META_SAVE_INTERVAL = 60
+
+
+def default_disk_path():
+    p = os.environ.get("PROMENTHUS_DISK_PATH")
+    if p:
+        return p
+    return "C:" if os.name == "nt" else "/"
 
 
 def _mtime(path):
@@ -318,6 +328,8 @@ class Monitoring:
             (SERIES_WRITE_BPS, stats["disk_write_bps"], ts),
             (SERIES_READ_IOPS, stats["disk_read_iops"], ts),
             (SERIES_WRITE_IOPS, stats["disk_write_iops"], ts),
+            (SERIES_NET_RX, stats.get("net_rx_bps", 0.0), ts),
+            (SERIES_NET_TX, stats.get("net_tx_bps", 0.0), ts),
         ]
         self.ingest(samples)
         self.evaluate_now()
@@ -403,7 +415,7 @@ class Monitoring:
         with self._lock:
             latest = dict(self._latest) if self._latest else None
         running = self._thread is not None and self._thread.is_alive()
-        return {"interval_seconds": self.interval, "collector_running": running, "stats": latest}
+        return {"interval_seconds": self.interval, "collector_running": running, "stats": latest, "disk_path": default_disk_path()}
 
     def health(self):
         running = self._thread is not None and self._thread.is_alive()

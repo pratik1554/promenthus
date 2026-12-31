@@ -35,6 +35,7 @@ class CliAndConfigTests(unittest.TestCase):
                 token="cli-secret",
                 db_path=":memory:",
                 enable_simulate=True,
+                allowed_origins=None,
             )
             fake_server.serve_forever.assert_called_once()
             fake_server.server_close.assert_called_once()

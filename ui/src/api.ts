@@ -74,6 +74,8 @@ export interface HostStats {
   disk_used_bytes: number;
   disk_percent: number;
   sampled_at: number;
+  net_rx_bps?: number;
+  net_tx_bps?: number;
   collected_at?: number;
 }
 
@@ -81,6 +83,7 @@ export interface HostSnapshot {
   interval_seconds: number | null;
   collector_running: boolean;
   stats: HostStats | null;
+  disk_path?: string;
 }
 
 export interface RuleState {
